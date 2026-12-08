@@ -265,6 +265,13 @@ class TransactionOut(BaseModel):
     email_log: Optional[EmailLogOut] = None
 
 
+class PublicReceiptOut(BaseModel):
+    transaction: TransactionOut
+    design: Optional[ReceiptDesignOut] = None
+    receipt_url: str
+    qr_url: str
+
+
 class GeminiOcrLineItem(BaseModel):
     """Structured schema passed to Gemini Vision OCR for each extracted item."""
 

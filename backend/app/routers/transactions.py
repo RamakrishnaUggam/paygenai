@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -17,6 +17,9 @@ from app.schemas import (
     LineItemComputed,
     MathValidationRequest,
     MathValidationResult,
+    PublicReceiptOut,
+    ReceiptDesignOut,
+    ReceiptThemeConfig,
     TransactionCreateRequest,
     TransactionOut,
     TransactionPaidUpdate,
@@ -25,6 +28,7 @@ from app.schemas import (
 from app.services.email_service import send_receipt_email
 from app.services.math_validator import validate_and_compute_math
 from app.services.pdf_engine import generate_receipt_pdf
+from app.services.qr_service import generate_receipt_qr_png, get_public_receipt_url
 
 router = APIRouter(prefix="/api/transactions", tags=["Transactions"])
 
@@ -189,6 +193,60 @@ def create_transaction(payload: TransactionCreateRequest, db: Session = Depends(
             email_log = send_receipt_email(db, tx)
 
     return serialize_transaction(tx, math_validation=math_res, latest_email_log=email_log)
+
+
+@router.get("/public/{transaction_id}", response_model=PublicReceiptOut)
+def get_public_receipt(transaction_id: int, db: Session = Depends(get_db)):
+    tx = db.query(Transaction).filter(Transaction.id == transaction_id).first()
+    if not tx:
+        raise HTTPException(status_code=404, detail=f"Receipt #{transaction_id} not found.")
+    if tx.status != "SUCCESS":
+        raise HTTPException(
+            status_code=400,
+            detail="Public receipt view is only available for verified SUCCESS transactions.",
+        )
+
+    design = (
+        db.query(ReceiptDesign)
+        .filter(ReceiptDesign.transaction_id == tx.id)
+        .order_by(ReceiptDesign.id.desc())
+        .first()
+    )
+    design_out: Optional[ReceiptDesignOut] = None
+    if design:
+        try:
+            theme = ReceiptThemeConfig.model_validate_json(design.theme_json or "{}")
+        except Exception:
+            theme = ReceiptThemeConfig()
+        design_out = ReceiptDesignOut(
+            id=design.id,
+            transaction_id=design.transaction_id,
+            category=design.category,
+            theme=theme,
+            logo_url=design.logo_url,
+            layout_type=design.layout_type,
+        )
+
+    return PublicReceiptOut(
+        transaction=serialize_transaction(tx),
+        design=design_out,
+        receipt_url=get_public_receipt_url(tx.id),
+        qr_url=f"/api/transactions/public/{tx.id}/qr",
+    )
+
+
+@router.get("/public/{transaction_id}/qr")
+def get_public_receipt_qr(transaction_id: int, db: Session = Depends(get_db)):
+    tx = db.query(Transaction).filter(Transaction.id == transaction_id).first()
+    if not tx:
+        raise HTTPException(status_code=404, detail=f"Receipt #{transaction_id} not found.")
+    if tx.status != "SUCCESS":
+        raise HTTPException(
+            status_code=400,
+            detail="QR codes are only available for verified SUCCESS receipts.",
+        )
+    png_bytes = generate_receipt_qr_png(get_public_receipt_url(tx.id))
+    return Response(content=png_bytes, media_type="image/png")
 
 
 @router.get("/{transaction_id}", response_model=TransactionOut)

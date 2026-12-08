@@ -8,12 +8,21 @@ import { EmailLogsPage } from "./pages/EmailLogsPage";
 import { ManualReceiptPage } from "./pages/ManualReceiptPage";
 import { OwnerApprovalsPage } from "./pages/OwnerApprovalsPage";
 import { PendingApprovalPage } from "./pages/PendingApprovalPage";
+import { PublicReceiptPage } from "./pages/PublicReceiptPage";
 import { ReceiptDesignerPage } from "./pages/ReceiptDesignerPage";
 import { SmartOcrPage } from "./pages/SmartOcrPage";
 import { VendorProfilePage } from "./pages/VendorProfilePage";
 import type { AnalyticsOverview, AppUser, EmailLog, Transaction, VendorProfile } from "./types";
 
 export const App: React.FC = () => {
+  const receiptPathMatch =
+    typeof window !== "undefined"
+      ? window.location.pathname.match(/^\/receipt\/(\d+)\/?$/)
+      : null;
+  if (receiptPathMatch) {
+    return <PublicReceiptPage transactionId={Number(receiptPathMatch[1])} />;
+  }
+
   const { user, loading: authLoading, firebaseReady, logout } = useAuth();
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [localBypass, setLocalBypass] = useState(false);

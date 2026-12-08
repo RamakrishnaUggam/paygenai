@@ -7,6 +7,7 @@ import type {
   LineItemInput,
   MathValidationResult,
   OcrExtractResponse,
+  PublicReceiptResponse,
   ReceiptThemeConfig,
   Transaction,
   TransactionStatus,
@@ -47,6 +48,10 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
 
 export const api = {
   getPdfUrl: (transactionId: number) => apiUrl(`/api/transactions/${transactionId}/pdf`),
+  getPublicQrUrl: (transactionId: number) =>
+    apiUrl(`/api/transactions/public/${transactionId}/qr`),
+  getPublicReceipt: (transactionId: number) =>
+    request<PublicReceiptResponse>(`/api/transactions/public/${transactionId}`),
   resolveAssetUrl: (path: string) => apiUrl(path),
 
   syncUser: (payload: { firebase_uid: string; email: string; display_name?: string | null }) =>

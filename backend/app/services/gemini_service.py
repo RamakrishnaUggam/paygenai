@@ -31,6 +31,7 @@ def _candidate_models() -> list[str]:
         settings.GEMINI_MODEL,
         "gemini-3.5-flash-lite",
         "gemini-3.1-flash-lite",
+        "gemini-4-hydrogen",
         "gemini-4-argon",
     ]
     seen: set[str] = set()
@@ -42,18 +43,38 @@ def _candidate_models() -> list[str]:
     return result
 
 
-def _is_rate_limit_error(exc: Exception) -> bool:
+def _is_retryable_model_error(exc: Exception) -> bool:
     msg = str(exc).lower()
     return any(
         token in msg
-        for token in ("429", "too_many_requests", "rate limit", "resource_exhausted", "quota")
+        for token in (
+            "429",
+            "too_many_requests",
+            "rate limit",
+            "resource_exhausted",
+            "quota",
+            "503",
+            "service_unavailable",
+            "high demand",
+            "overloaded",
+            "502",
+            "504",
+        )
     )
+
+
+_is_rate_limit_error = _is_retryable_model_error
 
 
 def _format_rate_limit_message(models_tried: list[str], last_err: Exception) -> str:
     err_str = str(last_err)
     retry_match = re.search(r"retry in ([0-9hms.\s]+)", err_str, re.IGNORECASE)
     retry_hint = f" Please retry in {retry_match.group(1).strip()}." if retry_match else ""
+    if "503" in err_str or "service_unavailable" in err_str.lower() or "high demand" in err_str.lower():
+        return (
+            f"Gemini models temporarily unavailable due to high demand ({', '.join(models_tried)}).{retry_hint} "
+            "Please retry shortly or enter the bill in Create Receipt."
+        )
     return (
         f"Free-tier Gemini quota exceeded across models ({', '.join(models_tried)}).{retry_hint} "
         "You can retry shortly, upgrade your Google AI Studio tier, or enter the bill in Create Receipt."
@@ -125,7 +146,7 @@ def extract_receipt_with_gemini(
         except GeminiServiceError:
             raise
         except Exception as exc:
-            if _is_rate_limit_error(exc):
+            if _is_retryable_model_error(exc):
                 last_rate_err = exc
                 continue
             raise GeminiServiceError(f"Gemini Vision OCR request failed: {exc}") from exc
@@ -180,7 +201,7 @@ def recommend_receipt_design_with_gemini(
         except GeminiServiceError:
             raise
         except Exception as exc:
-            if _is_rate_limit_error(exc):
+            if _is_retryable_model_error(exc):
                 last_rate_err = exc
                 continue
             raise GeminiServiceError(f"Gemini AI Designer request failed: {exc}") from exc

@@ -5,6 +5,9 @@ import re
 from pathlib import Path
 from typing import Optional
 
+from reportlab.graphics import renderPDF
+from reportlab.graphics.barcode.qr import QrCodeWidget
+from reportlab.graphics.shapes import Drawing
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.units import mm
@@ -14,6 +17,7 @@ from reportlab.pdfgen import canvas
 from app.config import settings
 from app.models import ReceiptDesign, Transaction
 from app.schemas import ReceiptThemeConfig
+from app.services.qr_service import get_public_receipt_url
 
 CURRENCY_PREFIXES = {
     "INR": "INR ",
@@ -309,7 +313,7 @@ def generate_receipt_pdf(
 
     items = json.loads(transaction.items_json or "[]")
     for idx, item in enumerate(items):
-        if cursor_y < card_y + 135:
+        if cursor_y < card_y + 205:
             c.setFillColor(muted)
             c.setFont("Helvetica-Oblique", 8.5)
             c.drawString(col_item, cursor_y - 12, f"... plus {len(items) - idx} additional item(s)")
@@ -382,25 +386,53 @@ def generate_receipt_pdf(
         c.restoreState()
 
     if theme.show_notes_footer:
-        footer_y = card_y + 42
+        footer_y = card_y + 98
         c.setStrokeColor(border)
-        c.line(card_x + 18, footer_y + 16, card_x + card_w - 18, footer_y + 16)
+        c.line(card_x + 18, footer_y + 12, card_x + card_w - 18, footer_y + 12)
         c.setFillColor(muted)
         _draw_wrapped_text(
             c,
             theme.footer_note or "Thank you for your business.",
             card_x + 18,
-            footer_y + 2,
+            footer_y,
             card_w - 36,
             "Helvetica",
             8.5,
             11,
         )
 
+    # Bottom-center QR code linking to the public live receipt view
+    receipt_url = get_public_receipt_url(transaction.id)
+    qr_size = 52
+    qr_x = card_x + (card_w - qr_size) / 2
+    qr_y = card_y + 30
+
+    c.setFillColor(colors.white)
+    c.setStrokeColor(border)
+    c.setLineWidth(0.75)
+    c.roundRect(qr_x - 4, qr_y - 4, qr_size + 8, qr_size + 8, 4, fill=1, stroke=1)
+
+    qr_widget = QrCodeWidget(receipt_url, barFillColor=primary)
+    bounds = qr_widget.getBounds()
+    qr_w = max(bounds[2] - bounds[0], 1)
+    qr_h = max(bounds[3] - bounds[1], 1)
+    drawing = Drawing(
+        qr_size,
+        qr_size,
+        transform=[qr_size / qr_w, 0, 0, qr_size / qr_h, 0, 0],
+    )
+    drawing.add(qr_widget)
+    renderPDF.draw(drawing, c, qr_x, qr_y)
+    c.linkURL(receipt_url, (qr_x, qr_y, qr_x + qr_size, qr_y + qr_size), relative=0)
+
+    c.setFillColor(secondary)
+    c.setFont("Helvetica-Bold", 7)
+    c.drawCentredString(card_x + card_w / 2, card_y + 20, "Scan for live receipt")
+
     c.setFillColor(muted)
     c.setFont("Helvetica", 7.5)
-    c.drawString(card_x + 18, card_y + 14, f"{shop_title}  |  Record ID #{transaction.id}")
-    c.drawRightString(card_x + card_w - 18, card_y + 14, "© 2026 AI Samrat Private Limited")
+    c.drawString(card_x + 18, card_y + 10, f"{shop_title}  |  Record ID #{transaction.id}")
+    c.drawRightString(card_x + card_w - 18, card_y + 10, "© 2026 AI Samrat Private Limited")
 
     c.showPage()
     c.save()

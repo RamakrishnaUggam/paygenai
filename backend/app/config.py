@@ -60,7 +60,9 @@ class Settings:
 
     # Gemini AI
     GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "").strip()
-    GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-4-hydrogen").strip() or "gemini-4-hydrogen"
+    GEMINI_MODEL: str = (
+        os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite"
+    )
 
     # LlamaParse (LlamaCloud Parse API v2)
     LLAMA_CLOUD_API_KEY: str = os.getenv("LLAMA_CLOUD_API_KEY", "").strip()
@@ -71,7 +73,15 @@ class Settings:
     # Owner Role (First-Acceptance Approval)
     OWNER_EMAIL: str = os.getenv("OWNER_EMAIL", "").strip().lower()
 
-    # SMTP Email
+    # Frontend Base URL (for QR Receipt deep links)
+    FRONTEND_URL: str = (
+        os.getenv("FRONTEND_URL", "").split(",")[0].strip().rstrip("/")
+        or "https://paygen-ui.onrender.com"
+    )
+
+    # Email Delivery (HTTPS APIs recommended on Render Free tier; SMTP IPv4 fallback for local/VPS)
+    BREVO_API_KEY: str = os.getenv("BREVO_API_KEY", "").strip()
+    RESEND_API_KEY: str = os.getenv("RESEND_API_KEY", "").strip()
     SMTP_HOST: str = os.getenv("SMTP_HOST", "smtp.gmail.com").strip() or "smtp.gmail.com"
     SMTP_PORT: int = int(os.getenv("SMTP_PORT", "587") or 587)
     SMTP_USER: str = os.getenv("SMTP_USER", "").strip()

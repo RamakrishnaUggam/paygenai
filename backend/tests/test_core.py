@@ -610,3 +610,151 @@ def test_render_production_entrypoint_cors_and_db_ssl(monkeypatch):
     assert "https://paygen-ui.onrender.com" in origins
     assert "http://localhost:5173" in origins
     assert "http://localhost:3000" in origins
+
+
+def test_gemini_503_high_demand_fallback(monkeypatch):
+    calls: list[str] = []
+
+    class FakeInteractions:
+        def create(self, model, **_kwargs):
+            calls.append(model)
+            if model == "gemini-4-hydrogen":
+                raise RuntimeError(
+                    "Error code: 503 - {'error': {'message': 'gemini-4-hydrogen is currently experiencing high demand, spikes in demand are usually temporary. Please try again later.', 'code': 'service_unavailable'}}"
+                )
+            return SimpleNamespace(
+                output_text='{"layout_type":"corporate_modern","header_style":"banner_solid","primary_color":"#091E53","secondary_color":"#174EA6","accent_color":"#00C2E8","surface_color":"#FFFFFF","border_color":"#D5DFEA","show_logo":true,"show_tax_breakdown":true,"show_discount_row":true,"show_department_badge":true,"show_payment_stamp":true,"show_notes_footer":true,"footer_note":"Thanks","category_badge_label":"RETAIL","rationale":"503 fallback succeeded"}'
+            )
+
+    monkeypatch.setattr(gemini_service.settings, "GEMINI_MODEL", "gemini-4-hydrogen")
+    monkeypatch.setattr(
+        gemini_service,
+        "_get_client",
+        lambda: SimpleNamespace(interactions=FakeInteractions()),
+    )
+    res = gemini_service.recommend_receipt_design_with_gemini("Retail", "POS billing")
+    assert calls[0] == "gemini-4-hydrogen"
+    assert calls[1] == "gemini-3.5-flash-lite"
+    assert res.rationale == "503 fallback succeeded"
+
+
+def test_public_receipt_and_qr_endpoints(client: TestClient):
+    pend = client.post(
+        "/api/transactions",
+        json={
+            "type": "INCOME",
+            "status": "PENDING",
+            "vendor_or_customer_name": "Pending QR User",
+            "currency": "INR",
+            "invoice_number": "INV-QR-PEND",
+            "category": "Retail",
+            "department": "POS",
+            "items": [{"name": "Test Item", "qty": 1, "unit_price": 100.0}],
+            "tax": 0.0,
+            "discount": 0.0,
+            "auto_send_email": False,
+        },
+    ).json()
+    assert client.get(f"/api/transactions/public/{pend['id']}").status_code == 400
+    assert client.get(f"/api/transactions/public/{pend['id']}/qr").status_code == 400
+
+    succ = client.post(
+        "/api/transactions",
+        json={
+            "type": "INCOME",
+            "status": "SUCCESS",
+            "vendor_or_customer_name": "Verified QR Buyer",
+            "vendor_shop_name": "PayGen Live Store",
+            "currency": "INR",
+            "invoice_number": "INV-QR-001",
+            "category": "Retail",
+            "department": "Online",
+            "items": [{"name": "AI Subscription", "qty": 1, "unit_price": 499.0}],
+            "tax": 0.0,
+            "discount": 0.0,
+            "auto_send_email": False,
+        },
+    ).json()
+
+    pub_res = client.get(f"/api/transactions/public/{succ['id']}")
+    assert pub_res.status_code == 200
+    pub_data = pub_res.json()
+    assert pub_data["transaction"]["id"] == succ["id"]
+    assert pub_data["receipt_url"].endswith(f"/receipt/{succ['id']}")
+
+    qr_res = client.get(f"/api/transactions/public/{succ['id']}/qr")
+    assert qr_res.status_code == 200
+    assert qr_res.headers["content-type"] == "image/png"
+    assert qr_res.content.startswith(b"\x89PNG")
+
+    pdf_res = client.get(f"/api/transactions/{succ['id']}/pdf")
+    assert pdf_res.status_code == 200
+    assert pdf_res.content.startswith(b"%PDF-")
+    assert f"/receipt/{succ['id']}".encode("ascii") in pdf_res.content
+
+
+def test_email_brevo_https_and_smtp_ipv4_fallback_error(client: TestClient, monkeypatch):
+    from app.services import email_service
+
+    tx_res = client.post(
+        "/api/transactions",
+        json={
+            "type": "INCOME",
+            "status": "SUCCESS",
+            "vendor_or_customer_name": "Email Customer",
+            "currency": "INR",
+            "email": "buyer@example.com",
+            "invoice_number": "INV-EMAIL-443",
+            "category": "Retail",
+            "department": "Sales",
+            "items": [{"name": "License", "qty": 1, "unit_price": 250.0}],
+            "tax": 0.0,
+            "discount": 0.0,
+            "auto_send_email": False,
+        },
+    )
+    assert tx_res.status_code == 201
+    tx_id = tx_res.json()["id"]
+
+    # 1. Verify Brevo HTTPS port 443 delivery path when BREVO_API_KEY is configured
+    captured_requests: list[dict] = []
+
+    def fake_httpx_post(url, headers=None, json=None, timeout=None):
+        captured_requests.append({"url": url, "headers": headers, "json": json})
+        return SimpleNamespace(
+            status_code=201,
+            content=b'{"messageId":"<brevo-msg-123>"}',
+            text='{"messageId":"<brevo-msg-123>"}',
+            json=lambda: {"messageId": "<brevo-msg-123>"},
+        )
+
+    monkeypatch.setattr(email_service.settings, "BREVO_API_KEY", "xkeysib-test-key")
+    monkeypatch.setattr(email_service.settings, "RESEND_API_KEY", "")
+    monkeypatch.setattr(email_service.settings, "SMTP_FROM", "billing@paygenai.com")
+    monkeypatch.setattr(email_service.httpx, "post", fake_httpx_post)
+
+    send_res = client.post(f"/api/emails/send/{tx_id}")
+    assert send_res.status_code == 200
+    log = send_res.json()
+    assert log["status"] == "SENT"
+    assert "Brevo HTTPS API (443)" in log["smtp_response"]
+    assert captured_requests[0]["url"] == "https://api.brevo.com/v3/smtp/email"
+    assert len(captured_requests[0]["json"]["attachment"]) == 1
+
+    # 2. Verify graceful Render SMTP blocked port error message when SMTP fails with Errno 101
+    monkeypatch.setattr(email_service.settings, "BREVO_API_KEY", "")
+    monkeypatch.setattr(email_service.settings, "RESEND_API_KEY", "")
+    monkeypatch.setattr(email_service.settings, "SMTP_USER", "sender@gmail.com")
+    monkeypatch.setattr(email_service.settings, "SMTP_PASS", "app-password")
+
+    def raise_errno_101(*_args, **_kwargs):
+        raise OSError(101, "Network is unreachable")
+
+    monkeypatch.setattr(email_service, "_IPv4SMTP", raise_errno_101)
+    monkeypatch.setattr(email_service, "_IPv4SMTP_SSL", raise_errno_101)
+
+    fail_res = client.post(f"/api/emails/send/{tx_id}")
+    assert fail_res.status_code == 200
+    fail_log = fail_res.json()
+    assert fail_log["status"] == "FAILED"
+    assert "BREVO_API_KEY or RESEND_API_KEY" in fail_log["smtp_response"]

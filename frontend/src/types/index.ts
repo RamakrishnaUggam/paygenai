@@ -119,6 +119,22 @@ export interface ReceiptThemeConfig {
   rationale: string;
 }
 
+export interface ReceiptDesignOut {
+  id: number;
+  transaction_id: number;
+  category: string;
+  theme: ReceiptThemeConfig;
+  logo_url?: string | null;
+  layout_type: string;
+}
+
+export interface PublicReceiptResponse {
+  transaction: Transaction;
+  design?: ReceiptDesignOut | null;
+  receipt_url: string;
+  qr_url: string;
+}
+
 export interface OcrExtractResponse {
   vendor_name: string;
   vendor_gstin?: string | null;

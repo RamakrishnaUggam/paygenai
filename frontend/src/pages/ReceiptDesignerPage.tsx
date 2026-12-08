@@ -3,8 +3,10 @@ import {
   AlertCircle,
   CheckCircle2,
   Download,
+  ExternalLink,
   ImagePlus,
   Palette,
+  QrCode,
   Sparkles,
 } from "lucide-react";
 import { api } from "../api/client";
@@ -375,6 +377,16 @@ export const ReceiptDesignerPage: React.FC<ReceiptDesignerPageProps> = ({
                 <Download className="h-4 w-4" /> Open PDF
               </a>
             )}
+            {activeTx?.status === "SUCCESS" && (
+              <a
+                href={`/receipt/${activeTx.id}`}
+                target="_blank"
+                rel="noreferrer"
+                className="corporate-btn-secondary"
+              >
+                <ExternalLink className="h-4 w-4" /> Live Receipt
+              </a>
+            )}
           </div>
         </div>
 
@@ -574,6 +586,35 @@ export const ReceiptDesignerPage: React.FC<ReceiptDesignerPageProps> = ({
                   style={{ borderTop: `1px solid ${theme.border_color}` }}
                 >
                   {theme.footer_note}
+                </div>
+              )}
+
+              {activeTx?.status === "SUCCESS" && (
+                <div
+                  className="pt-4 flex flex-col items-center justify-center text-center gap-1"
+                  style={{ borderTop: `1px dashed ${theme.border_color}` }}
+                >
+                  <a
+                    href={`/receipt/${activeTx.id}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="p-1.5 rounded-lg bg-white inline-block"
+                    style={{ border: `1px solid ${theme.border_color}` }}
+                    title="Open live receipt page"
+                  >
+                    <img
+                      src={api.getPublicQrUrl(activeTx.id)}
+                      alt={`QR code for receipt #${activeTx.id}`}
+                      className="h-20 w-20 object-contain"
+                    />
+                  </a>
+                  <div
+                    className="flex items-center gap-1 text-[10px] font-bold"
+                    style={{ color: theme.secondary_color }}
+                  >
+                    <QrCode className="h-3 w-3" />
+                    <span>Scan for live receipt</span>
+                  </div>
                 </div>
               )}
             </div>
