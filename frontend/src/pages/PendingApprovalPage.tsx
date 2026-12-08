@@ -1,5 +1,6 @@
 import React from "react";
 import { Clock, LogOut, RefreshCw, ShieldAlert } from "lucide-react";
+import { ThemeToggle } from "../components/ThemeToggle";
 import type { AppUser } from "../types";
 
 interface PendingApprovalPageProps {
@@ -18,7 +19,10 @@ export const PendingApprovalPage: React.FC<PendingApprovalPageProps> = ({
   const isRejected = appUser.approval_status === "REJECTED";
 
   return (
-    <div className="min-h-screen flex flex-col justify-between bg-[#F5F8FC] text-[#091E53] px-4 py-8">
+    <div className="app-shell min-h-screen flex flex-col justify-between bg-[#F5F8FC] dark:bg-[#071126] text-[#091E53] dark:text-[#F1F5F9] px-4 py-6">
+      <div className="w-full max-w-4xl mx-auto flex justify-end">
+        <ThemeToggle />
+      </div>
       <div className="my-auto mx-auto w-full max-w-lg">
         <div className="corporate-card p-8 space-y-6 text-center border border-[#D5DFEA]">
           <div

@@ -5,6 +5,7 @@ import {
   ArrowUpRight,
   CheckCircle2,
   Download,
+  ExternalLink,
   FileWarning,
   Mail,
   RefreshCw,
@@ -431,24 +432,26 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                         </td>
                         <td className="px-4 py-3 text-right">
                           <div className="inline-flex items-center gap-1.5">
-                            {tx.status === "SUCCESS" && tx.pdf_exists && (
-                              <a
-                                href={api.getPdfUrl(tx.id)}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="corporate-btn-secondary px-2.5 py-1 text-xs"
-                              >
-                                <Download className="h-3.5 w-3.5" /> PDF
-                              </a>
-                            )}
-                            {tx.status === "SUCCESS" && !tx.pdf_exists && (
-                              <button
-                                onClick={() => handleGeneratePdf(tx)}
-                                disabled={busyId === tx.id}
-                                className="corporate-btn-primary px-2.5 py-1 text-xs"
-                              >
-                                Gen PDF
-                              </button>
+                            {(tx.status === "SUCCESS" || tx.status === "PENDING") && (
+                              <>
+                                <a
+                                  href={api.getPdfUrl(tx.id)}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="corporate-btn-secondary px-2.5 py-1 text-xs"
+                                >
+                                  <Download className="h-3.5 w-3.5" /> PDF
+                                </a>
+                                <a
+                                  href={`/receipt/${tx.id}`}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="corporate-btn-secondary px-2.5 py-1 text-xs"
+                                  title="Open live receipt / UPI bill page"
+                                >
+                                  <ExternalLink className="h-3.5 w-3.5" />
+                                </a>
+                              </>
                             )}
                             {tx.status === "SUCCESS" && tx.email && (
                               <button
