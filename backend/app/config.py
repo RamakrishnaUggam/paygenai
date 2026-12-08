@@ -2,10 +2,51 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
+
+
+def _normalize_database_url(raw_url: str) -> str:
+    cleaned = raw_url.strip()
+    if not cleaned:
+        return f"sqlite:///{(BASE_DIR / 'paygen.db').as_posix()}"
+
+    if cleaned.startswith("postgres://"):
+        cleaned = "postgresql://" + cleaned[len("postgres://") :]
+
+    if cleaned.startswith("postgresql"):
+        parsed = urlparse(cleaned)
+        qs = parse_qs(parsed.query, keep_blank_values=True)
+        if "sslmode" not in qs:
+            qs["sslmode"] = ["require"]
+            new_query = urlencode(qs, doseq=True)
+            cleaned = urlunparse(parsed._replace(query=new_query))
+    return cleaned
+
+
+def _build_cors_origins() -> list[str]:
+    defaults = [
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+    ]
+    raw_sources = [
+        os.getenv("FRONTEND_URL", ""),
+        os.getenv("CORS_ORIGINS", ""),
+    ]
+    origins: list[str] = []
+    seen: set[str] = set()
+
+    for raw in [*defaults, *(item for src in raw_sources for item in src.split(","))]:
+        cleaned = raw.strip().rstrip("/")
+        if cleaned and cleaned not in seen:
+            seen.add(cleaned)
+            origins.append(cleaned)
+    return origins
 
 
 class Settings:
@@ -15,10 +56,7 @@ class Settings:
     VERSION: str = "1.0.0"
 
     # Database: defaults to local SQLite paygen.db when DATABASE_URL is empty/unset
-    _raw_db_url: str = os.getenv("DATABASE_URL", "").strip()
-    DATABASE_URL: str = (
-        _raw_db_url if _raw_db_url else f"sqlite:///{(BASE_DIR / 'paygen.db').as_posix()}"
-    )
+    DATABASE_URL: str = _normalize_database_url(os.getenv("DATABASE_URL", ""))
 
     # Gemini AI
     GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "").strip()
@@ -47,14 +85,7 @@ class Settings:
     LOGO_DIR: Path = STORAGE_DIR / "logos"
 
     # CORS
-    CORS_ORIGINS: list[str] = [
-        origin.strip()
-        for origin in os.getenv(
-            "CORS_ORIGINS",
-            "http://localhost:5173,http://127.0.0.1:5173",
-        ).split(",")
-        if origin.strip()
-    ]
+    CORS_ORIGINS: list[str] = _build_cors_origins()
 
 
 settings = Settings()

@@ -478,7 +478,7 @@ export const ManualReceiptPage: React.FC<ManualReceiptPageProps> = ({
             </p>
             {createdTx.pdf_exists && (
               <a
-                href={`/api/transactions/${createdTx.id}/pdf`}
+                href={api.getPdfUrl(createdTx.id)}
                 target="_blank"
                 rel="noreferrer"
                 className="corporate-btn-primary w-full"

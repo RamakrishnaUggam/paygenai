@@ -237,7 +237,7 @@ export const SmartOcrPage: React.FC<SmartOcrPageProps> = ({
           </div>
           {savedExpense.pdf_exists && (
             <a
-              href={`/api/transactions/${savedExpense.id}/pdf`}
+              href={api.getPdfUrl(savedExpense.id)}
               target="_blank"
               rel="noreferrer"
               className="corporate-btn-secondary text-xs"

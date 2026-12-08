@@ -590,3 +590,23 @@ def test_one_time_vendor_first_acceptance_workflow(client: TestClient, monkeypat
     assert v_future.status_code == 200
     assert v_future.json()["approval_status"] == "APPROVED"
     assert v_future.json()["first_login_accepted"] is True
+
+
+def test_render_production_entrypoint_cors_and_db_ssl(monkeypatch):
+    import main as root_main
+    from app import config as cfg
+
+    assert root_main.app is not None
+
+    # Neon / Postgres URL normalization with sslmode=require + SQLite fallback
+    assert cfg._normalize_database_url("").startswith("sqlite:///")
+    pg_norm = cfg._normalize_database_url("postgres://user:pass@ep-demo.neon.tech/neondb")
+    assert pg_norm.startswith("postgresql://")
+    assert "sslmode=require" in pg_norm
+
+    # CORS includes FRONTEND_URL + localhost:5173 + localhost:3000
+    monkeypatch.setenv("FRONTEND_URL", "https://paygen-ui.onrender.com/")
+    origins = cfg._build_cors_origins()
+    assert "https://paygen-ui.onrender.com" in origins
+    assert "http://localhost:5173" in origins
+    assert "http://localhost:3000" in origins

@@ -14,8 +14,22 @@ import type {
   VendorProfile,
 } from "../types";
 
+export const API_BASE_URL = (
+  import.meta.env.VITE_API_URL ||
+  import.meta.env.VITE_BACKEND_URL ||
+  ""
+)
+  .trim()
+  .replace(/\/+$/, "");
+
+export function apiUrl(path: string): string {
+  if (!path) return API_BASE_URL;
+  if (path.startsWith("http://") || path.startsWith("https://")) return path;
+  return `${API_BASE_URL}${path.startsWith("/") ? path : `/${path}`}`;
+}
+
 async function request<T>(url: string, options?: RequestInit): Promise<T> {
-  const res = await fetch(url, options);
+  const res = await fetch(apiUrl(url), options);
   if (!res.ok) {
     let detail = `Request failed (${res.status})`;
     try {
@@ -32,6 +46,9 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  getPdfUrl: (transactionId: number) => apiUrl(`/api/transactions/${transactionId}/pdf`),
+  resolveAssetUrl: (path: string) => apiUrl(path),
+
   syncUser: (payload: { firebase_uid: string; email: string; display_name?: string | null }) =>
     request<AppUser>("/api/auth/sync", {
       method: "POST",

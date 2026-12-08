@@ -367,7 +367,7 @@ export const ReceiptDesignerPage: React.FC<ReceiptDesignerPageProps> = ({
             </button>
             {activeTx?.status === "SUCCESS" && activeTx.pdf_exists && (
               <a
-                href={`/api/transactions/${activeTx.id}/pdf`}
+                href={api.getPdfUrl(activeTx.id)}
                 target="_blank"
                 rel="noreferrer"
                 className="corporate-btn-secondary"
@@ -415,7 +415,7 @@ export const ReceiptDesignerPage: React.FC<ReceiptDesignerPageProps> = ({
                 {theme.show_logo &&
                   (logoUrl ? (
                     <img
-                      src={logoUrl}
+                      src={api.resolveAssetUrl(logoUrl)}
                       alt="Brand Logo"
                       className="h-11 w-11 object-contain rounded bg-white p-1"
                     />

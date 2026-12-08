@@ -433,7 +433,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                           <div className="inline-flex items-center gap-1.5">
                             {tx.status === "SUCCESS" && tx.pdf_exists && (
                               <a
-                                href={`/api/transactions/${tx.id}/pdf`}
+                                href={api.getPdfUrl(tx.id)}
                                 target="_blank"
                                 rel="noreferrer"
                                 className="corporate-btn-secondary px-2.5 py-1 text-xs"
@@ -627,7 +627,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                           <div className="inline-flex items-center gap-1.5">
                             {tx.status === "SUCCESS" && tx.pdf_exists && (
                               <a
-                                href={`/api/transactions/${tx.id}/pdf`}
+                                href={api.getPdfUrl(tx.id)}
                                 target="_blank"
                                 rel="noreferrer"
                                 className="corporate-btn-secondary px-2.5 py-1 text-xs"
