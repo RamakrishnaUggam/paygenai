@@ -1,0 +1,45 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --color-primary: #091E53;
+  --color-secondary: #174EA6;
+  --color-button: #2476D2;
+  --color-accent: #00C2E8;
+  --color-background: #F5F8FC;
+  --color-surface: #FFFFFF;
+  --color-border: #D5DFEA;
+}
+
+@layer base {
+  body {
+    background-color: #F5F8FC;
+    color: #091E53;
+    font-family: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+
+  input,
+  select,
+  textarea {
+    border-color: #D5DFEA;
+  }
+}
+
+@layer components {
+  .corporate-card {
+    @apply bg-[#FFFFFF] border border-[#D5DFEA] rounded-xl shadow-corporate;
+  }
+
+  .corporate-input {
+    @apply w-full rounded-lg border border-[#D5DFEA] bg-[#FFFFFF] px-3 py-2 text-sm text-[#091E53] placeholder:text-[#174EA6]/45 focus:outline-none focus:ring-2 focus:ring-[#00C2E8]/40 focus:border-[#2476D2] transition;
+  }
+
+  .corporate-btn-primary {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg bg-[#2476D2] px-4 py-2 text-sm font-semibold text-[#FFFFFF] hover:bg-[#174EA6] focus:outline-none focus:ring-2 focus:ring-[#00C2E8] disabled:opacity-50 disabled:cursor-not-allowed transition;
+  }
+
+  .corporate-btn-secondary {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg border border-[#D5DFEA] bg-[#FFFFFF] px-4 py-2 text-sm font-semibold text-[#091E53] hover:bg-[#F5F8FC] hover:border-[#2476D2] focus:outline-none focus:ring-2 focus:ring-[#00C2E8]/40 disabled:opacity-50 transition;
+  }
+}

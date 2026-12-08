@@ -1,0 +1,318 @@
+from __future__ import annotations
+
+import json
+from datetime import datetime, timezone
+from decimal import Decimal
+from pathlib import Path
+from typing import Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import FileResponse
+from sqlalchemy.orm import Session
+
+from app.database import get_db
+from app.models import EmailLog, ReceiptDesign, Transaction
+from app.schemas import (
+    EmailLogOut,
+    LineItemComputed,
+    MathValidationRequest,
+    MathValidationResult,
+    TransactionCreateRequest,
+    TransactionOut,
+    TransactionPaidUpdate,
+    TransactionStatusUpdate,
+)
+from app.services.email_service import send_receipt_email
+from app.services.math_validator import validate_and_compute_math
+from app.services.pdf_engine import generate_receipt_pdf
+
+router = APIRouter(prefix="/api/transactions", tags=["Transactions"])
+
+
+def serialize_email_log(log: Optional[EmailLog], tx: Optional[Transaction] = None) -> Optional[EmailLogOut]:
+    if log is None:
+        return None
+    return EmailLogOut(
+        id=log.id,
+        transaction_id=log.transaction_id,
+        recipient_email=log.recipient_email,
+        subject=log.subject,
+        status=log.status,  # type: ignore[arg-type]
+        smtp_response=log.smtp_response,
+        sent_at=log.sent_at,
+        invoice_number=tx.invoice_number if tx else None,
+        customer_name=tx.vendor_or_customer_name if tx else None,
+    )
+
+
+def serialize_transaction(
+    tx: Transaction,
+    math_validation: Optional[MathValidationResult] = None,
+    latest_email_log: Optional[EmailLog] = None,
+) -> TransactionOut:
+    raw_items = json.loads(tx.items_json or "[]")
+    items = [LineItemComputed(**item) for item in raw_items]
+    pdf_exists = bool(tx.pdf_path and Path(tx.pdf_path).exists())
+    return TransactionOut(
+        id=tx.id,
+        owner_uid=tx.owner_uid,
+        type=tx.type,  # type: ignore[arg-type]
+        status=tx.status,  # type: ignore[arg-type]
+        vendor_or_customer_name=tx.vendor_or_customer_name,
+        vendor_shop_name=tx.vendor_shop_name,
+        vendor_gstin=tx.vendor_gstin,
+        party_gstin=tx.party_gstin,
+        currency=(tx.currency or "INR"),  # type: ignore[arg-type]
+        email=tx.email,
+        invoice_number=tx.invoice_number,
+        category=tx.category,
+        department=tx.department,
+        items=items,
+        subtotal=float(tx.subtotal),
+        tax=float(tx.tax),
+        discount=float(tx.discount),
+        total_amount=float(tx.total_amount),
+        payment_date=tx.payment_date,
+        is_paid=tx.is_paid,
+        pdf_path=tx.pdf_path,
+        pdf_exists=pdf_exists,
+        created_at=tx.created_at,
+        math_validation=math_validation,
+        email_log=serialize_email_log(latest_email_log, tx),
+    )
+
+
+@router.post("/validate-math", response_model=MathValidationResult)
+def preview_math_validation(payload: MathValidationRequest):
+    """Independently recalculate totals in Python."""
+    try:
+        return validate_and_compute_math(
+            items=payload.items,
+            tax=payload.tax,
+            discount=payload.discount,
+            reported_subtotal=payload.reported_subtotal,
+            reported_total=payload.reported_total,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("", response_model=list[TransactionOut])
+def list_transactions(
+    type: Optional[str] = Query(default=None, pattern="^(INCOME|EXPENSE)$"),
+    status: Optional[str] = Query(default=None, pattern="^(SUCCESS|PENDING|FAILED|REFUNDED|CANCELLED)$"),
+    owner_uid: Optional[str] = Query(default=None),
+    db: Session = Depends(get_db),
+):
+    query = db.query(Transaction)
+    if type:
+        query = query.filter(Transaction.type == type)
+    if status:
+        query = query.filter(Transaction.status == status)
+    if owner_uid:
+        query = query.filter(Transaction.owner_uid == owner_uid)
+    rows = query.order_by(Transaction.payment_date.desc(), Transaction.id.desc()).all()
+
+    results: list[TransactionOut] = []
+    for tx in rows:
+        latest_log = (
+            db.query(EmailLog)
+            .filter(EmailLog.transaction_id == tx.id)
+            .order_by(EmailLog.sent_at.desc(), EmailLog.id.desc())
+            .first()
+        )
+        results.append(serialize_transaction(tx, latest_email_log=latest_log))
+    return results
+
+
+@router.post("", response_model=TransactionOut, status_code=201)
+def create_transaction(payload: TransactionCreateRequest, db: Session = Depends(get_db)):
+    try:
+        math_res = validate_and_compute_math(
+            items=payload.items,
+            tax=payload.tax,
+            discount=payload.discount,
+            reported_subtotal=payload.reported_subtotal,
+            reported_total=payload.reported_total,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    is_paid = payload.is_paid if payload.is_paid is not None else (payload.status == "SUCCESS")
+    tx = Transaction(
+        owner_uid=payload.owner_uid,
+        type=payload.type,
+        status=payload.status,
+        vendor_or_customer_name=payload.vendor_or_customer_name.strip(),
+        vendor_shop_name=payload.vendor_shop_name.strip() if payload.vendor_shop_name else None,
+        vendor_gstin=payload.vendor_gstin,
+        party_gstin=payload.party_gstin,
+        currency=payload.currency,
+        email=payload.email,
+        invoice_number=payload.invoice_number.strip(),
+        category=payload.category.strip(),
+        department=payload.department.strip(),
+        items_json=json.dumps([item.model_dump() for item in math_res.items]),
+        subtotal=Decimal(str(math_res.computed_subtotal)),
+        tax=Decimal(str(math_res.tax)),
+        discount=Decimal(str(math_res.discount)),
+        total_amount=Decimal(str(math_res.computed_total)),
+        payment_date=payload.payment_date or datetime.now(timezone.utc),
+        is_paid=is_paid,
+    )
+    db.add(tx)
+    db.commit()
+    db.refresh(tx)
+
+    design: Optional[ReceiptDesign] = None
+    if payload.design_config is not None or payload.logo_url:
+        theme = payload.design_config
+        design = ReceiptDesign(
+            transaction_id=tx.id,
+            category=tx.category,
+            theme_json=theme.model_dump_json() if theme else "{}",
+            logo_url=payload.logo_url,
+            layout_type=theme.layout_type if theme else "corporate_modern",
+        )
+        db.add(design)
+        db.commit()
+        db.refresh(design)
+
+    email_log: Optional[EmailLog] = None
+    if tx.status == "SUCCESS":
+        pdf_path = generate_receipt_pdf(tx, design=design)
+        tx.pdf_path = str(pdf_path)
+        db.commit()
+        db.refresh(tx)
+
+        if tx.type == "INCOME" and tx.email and payload.auto_send_email:
+            email_log = send_receipt_email(db, tx)
+
+    return serialize_transaction(tx, math_validation=math_res, latest_email_log=email_log)
+
+
+@router.get("/{transaction_id}", response_model=TransactionOut)
+def get_transaction(transaction_id: int, db: Session = Depends(get_db)):
+    tx = db.query(Transaction).filter(Transaction.id == transaction_id).first()
+    if not tx:
+        raise HTTPException(status_code=404, detail=f"Transaction #{transaction_id} not found.")
+    latest_log = (
+        db.query(EmailLog)
+        .filter(EmailLog.transaction_id == tx.id)
+        .order_by(EmailLog.sent_at.desc(), EmailLog.id.desc())
+        .first()
+    )
+    return serialize_transaction(tx, latest_email_log=latest_log)
+
+
+@router.patch("/{transaction_id}/status", response_model=TransactionOut)
+def update_transaction_status(
+    transaction_id: int,
+    payload: TransactionStatusUpdate,
+    db: Session = Depends(get_db),
+):
+    tx = db.query(Transaction).filter(Transaction.id == transaction_id).first()
+    if not tx:
+        raise HTTPException(status_code=404, detail=f"Transaction #{transaction_id} not found.")
+
+    tx.status = payload.status
+    if payload.status == "SUCCESS":
+        tx.is_paid = True
+    elif payload.status in ("REFUNDED", "CANCELLED", "FAILED"):
+        tx.is_paid = False
+    db.commit()
+    db.refresh(tx)
+
+    email_log: Optional[EmailLog] = None
+    if tx.status == "SUCCESS":
+        design = (
+            db.query(ReceiptDesign)
+            .filter(ReceiptDesign.transaction_id == tx.id)
+            .order_by(ReceiptDesign.id.desc())
+            .first()
+        )
+        pdf_path = generate_receipt_pdf(tx, design=design)
+        tx.pdf_path = str(pdf_path)
+        db.commit()
+        db.refresh(tx)
+
+        if tx.type == "INCOME" and tx.email and payload.auto_send_email:
+            email_log = send_receipt_email(db, tx)
+
+    return serialize_transaction(tx, latest_email_log=email_log)
+
+
+@router.patch("/{transaction_id}/paid", response_model=TransactionOut)
+def update_paid_status(
+    transaction_id: int,
+    payload: TransactionPaidUpdate,
+    db: Session = Depends(get_db),
+):
+    tx = db.query(Transaction).filter(Transaction.id == transaction_id).first()
+    if not tx:
+        raise HTTPException(status_code=404, detail=f"Transaction #{transaction_id} not found.")
+    tx.is_paid = payload.is_paid
+    db.commit()
+    db.refresh(tx)
+    return serialize_transaction(tx)
+
+
+@router.post("/{transaction_id}/generate-pdf", response_model=TransactionOut)
+def generate_pdf_for_transaction(transaction_id: int, db: Session = Depends(get_db)):
+    tx = db.query(Transaction).filter(Transaction.id == transaction_id).first()
+    if not tx:
+        raise HTTPException(status_code=404, detail=f"Transaction #{transaction_id} not found.")
+    if tx.status != "SUCCESS":
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Transaction #{transaction_id} has status '{tx.status}'. "
+                "ReportLab PDFs can only be generated for verified 'SUCCESS' transactions."
+            ),
+        )
+
+    design = (
+        db.query(ReceiptDesign)
+        .filter(ReceiptDesign.transaction_id == tx.id)
+        .order_by(ReceiptDesign.id.desc())
+        .first()
+    )
+    pdf_path = generate_receipt_pdf(tx, design=design)
+    tx.pdf_path = str(pdf_path)
+    db.commit()
+    db.refresh(tx)
+    return serialize_transaction(tx)
+
+
+@router.get("/{transaction_id}/pdf")
+def download_transaction_pdf(transaction_id: int, db: Session = Depends(get_db)):
+    tx = db.query(Transaction).filter(Transaction.id == transaction_id).first()
+    if not tx:
+        raise HTTPException(status_code=404, detail=f"Transaction #{transaction_id} not found.")
+    if tx.status != "SUCCESS":
+        raise HTTPException(
+            status_code=400,
+            detail="PDF receipts are only available for verified SUCCESS transactions.",
+        )
+    if not tx.pdf_path or not Path(tx.pdf_path).exists():
+        raise HTTPException(status_code=404, detail="PDF has not been generated yet for this transaction.")
+    return FileResponse(
+        path=tx.pdf_path,
+        media_type="application/pdf",
+        filename=f"Payment_Receipt_{tx.invoice_number}.pdf",
+    )
+
+
+@router.delete("/{transaction_id}")
+def delete_transaction(transaction_id: int, db: Session = Depends(get_db)):
+    tx = db.query(Transaction).filter(Transaction.id == transaction_id).first()
+    if not tx:
+        raise HTTPException(status_code=404, detail=f"Transaction #{transaction_id} not found.")
+    if tx.pdf_path and Path(tx.pdf_path).exists():
+        try:
+            Path(tx.pdf_path).unlink()
+        except OSError:
+            pass
+    db.delete(tx)
+    db.commit()
+    return {"deleted": True, "id": transaction_id}

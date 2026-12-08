@@ -1,0 +1,592 @@
+from __future__ import annotations
+
+from pathlib import Path
+from types import SimpleNamespace
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+from app.database import Base, get_db
+from app.main import app
+from app.schemas import ReceiptThemeConfig
+from app.services import gemini_service
+
+
+@pytest.fixture()
+def client(tmp_path: Path):
+    db_file = tmp_path / "test_paygen.db"
+    engine = create_engine(
+        f"sqlite:///{db_file.as_posix()}",
+        connect_args={"check_same_thread": False},
+    )
+    TestingSessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+    Base.metadata.create_all(bind=engine)
+
+    def override_get_db():
+        db = TestingSessionLocal()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    app.dependency_overrides[get_db] = override_get_db
+    with TestClient(app) as c:
+        yield c
+    app.dependency_overrides.clear()
+
+
+def test_health_endpoint(client: TestClient):
+    res = client.get("/api/health")
+    assert res.status_code == 200
+    data = res.json()
+    assert data["status"] == "ok"
+    assert data["app"] == "PayGen AI"
+    assert data["database"] in ("sqlite", "postgresql")
+
+
+def test_hex_color_normalization():
+    cfg = ReceiptThemeConfig(
+        primary_color="091E53",
+        secondary_color="174ea6",
+        accent_color="00c2e8",
+        surface_color="fff",
+        border_color="bad_hex",
+    )
+    assert cfg.primary_color == "#091E53"
+    assert cfg.secondary_color == "#174EA6"
+    assert cfg.accent_color == "#00C2E8"
+    assert cfg.surface_color == "#FFFFFF"
+    assert cfg.border_color == "#D5DFEA"
+
+
+def test_vendor_profile_currency_and_gstin(client: TestClient):
+    put_res = client.put(
+        "/api/vendors/profile",
+        json={
+            "owner_uid": "vendor-123",
+            "shop_name": "Samrat Digital Store",
+            "gstin": "27aabcu9603r1zm",
+            "default_currency": "INR",
+            "business_email": "billing@samrat.in",
+        },
+    )
+    assert put_res.status_code == 200
+    prof = put_res.json()
+    assert prof["shop_name"] == "Samrat Digital Store"
+    assert prof["gstin"] == "27AABCU9603R1ZM"
+    assert prof["default_currency"] == "INR"
+
+
+def test_golden_rule_1_python_math_validation(client: TestClient):
+    payload = {
+        "items": [
+            {"name": "Cloud Seat", "qty": 2, "unit_price": 50.0, "line_total": 110.0},
+            {"name": "Support Pack", "qty": 1, "unit_price": 25.0},
+        ],
+        "tax": 10.0,
+        "discount": 5.0,
+        "reported_subtotal": 140.0,
+        "reported_total": 999.0,
+    }
+    res = client.post("/api/transactions/validate-math", json=payload)
+    assert res.status_code == 200
+    data = res.json()
+    assert data["computed_subtotal"] == 125.0
+    assert data["computed_total"] == 130.0
+    assert data["has_discrepancy"] is True
+    assert len(data["discrepancies"]) == 3
+
+
+def test_golden_rules_2_and_3_pdf_and_ledger_separation(client: TestClient):
+    pending_res = client.post(
+        "/api/transactions",
+        json={
+            "type": "INCOME",
+            "status": "PENDING",
+            "vendor_or_customer_name": "Pending Corp",
+            "currency": "INR",
+            "email": "billing@pending.test",
+            "invoice_number": "INV-PEND-001",
+            "category": "Subscriptions",
+            "department": "Sales",
+            "items": [{"name": "Monthly Plan", "qty": 1, "unit_price": 200.0}],
+            "tax": 20.0,
+            "discount": 0.0,
+            "auto_send_email": False,
+        },
+    )
+    assert pending_res.status_code == 201
+    pending_tx = pending_res.json()
+    assert pending_tx["pdf_exists"] is False
+    assert pending_tx["total_amount"] == 220.0
+
+    blocked_pdf = client.post(f"/api/transactions/{pending_tx['id']}/generate-pdf")
+    assert blocked_pdf.status_code == 400
+
+    blocked_email = client.post(f"/api/emails/send/{pending_tx['id']}")
+    assert blocked_email.status_code == 400
+
+    success_res = client.post(
+        "/api/transactions",
+        json={
+            "type": "INCOME",
+            "status": "SUCCESS",
+            "vendor_or_customer_name": "Verified Client LLC",
+            "vendor_shop_name": "Samrat Digital Store",
+            "vendor_gstin": "27AABCU9603R1ZM",
+            "party_gstin": "29AABCU9603R1ZP",
+            "currency": "INR",
+            "email": "ap@verified.test",
+            "invoice_number": "INV-SUCC-002",
+            "category": "Professional Services",
+            "department": "Advisory",
+            "items": [{"name": "AI Audit", "qty": 2, "unit_price": 500.0}],
+            "tax": 100.0,
+            "discount": 50.0,
+            "reported_total": 9999.0,
+            "auto_send_email": False,
+        },
+    )
+    assert success_res.status_code == 201
+    succ_tx = success_res.json()
+    assert succ_tx["total_amount"] == 1050.0
+    assert succ_tx["currency"] == "INR"
+    assert succ_tx["vendor_shop_name"] == "Samrat Digital Store"
+    assert succ_tx["vendor_gstin"] == "27AABCU9603R1ZM"
+    assert succ_tx["pdf_exists"] is True
+
+    pdf_download = client.get(f"/api/transactions/{succ_tx['id']}/pdf")
+    assert pdf_download.status_code == 200
+    assert pdf_download.headers["content-type"] == "application/pdf"
+    assert pdf_download.content.startswith(b"%PDF-")
+
+    exp_res = client.post(
+        "/api/ocr/approve",
+        json={
+            "vendor_name": "AWS Cloud",
+            "vendor_gstin": "27AAACA1234A1Z5",
+            "currency": "USD",
+            "invoice_number": "BILL-EXP-003",
+            "category": "Utilities",
+            "department": "Engineering",
+            "items": [{"name": "Compute Instances", "qty": 1, "unit_price": 300.0}],
+            "tax": 0.0,
+            "discount": 0.0,
+            "status": "SUCCESS",
+            "is_paid": False,
+        },
+    )
+    assert exp_res.status_code == 201
+    exp_tx = exp_res.json()
+    assert exp_tx["type"] == "EXPENSE"
+    assert exp_tx["currency"] == "USD"
+
+    overview = client.get("/api/analytics/overview").json()
+    assert overview["total_revenue"] == 1050.0
+    assert overview["total_expenses"] == 300.0
+    assert overview["net_cash"] == 750.0
+    alert_types = {a["alert_type"] for a in overview["reconciliation_alerts"]}
+    assert "UNPAID_EXPENSE" in alert_types
+
+
+def test_gemini_429_model_fallback(monkeypatch):
+    calls: list[str] = []
+
+    class FakeInteractions:
+        def create(self, model, **_kwargs):
+            calls.append(model)
+            if model == "gemini-4-hydrogen":
+                raise RuntimeError("Error code: 429 - Rate limit exceeded (too_many_requests)")
+            return SimpleNamespace(
+                output_text='{"layout_type":"corporate_modern","header_style":"banner_solid","primary_color":"091E53","secondary_color":"#174EA6","accent_color":"#00C2E8","surface_color":"#FFFFFF","border_color":"#D5DFEA","show_logo":true,"show_tax_breakdown":true,"show_discount_row":true,"show_department_badge":true,"show_payment_stamp":true,"show_notes_footer":true,"footer_note":"Thanks","category_badge_label":"RETAIL","rationale":"Fallback worked"}'
+            )
+
+    monkeypatch.setattr(gemini_service.settings, "GEMINI_MODEL", "gemini-4-hydrogen")
+    monkeypatch.setattr(
+        gemini_service,
+        "_get_client",
+        lambda: SimpleNamespace(interactions=FakeInteractions()),
+    )
+    res = gemini_service.recommend_receipt_design_with_gemini("Retail", "POS billing")
+    assert calls[0] == "gemini-4-hydrogen"
+    assert calls[1] == "gemini-3.5-flash-lite"
+    assert res.primary_color == "#091E53"
+
+
+def _build_sample_invoice_png_bytes() -> bytes:
+    import io
+    from PIL import Image, ImageDraw, ImageFont
+
+    img = Image.new("RGB", (900, 520), color="white")
+    draw = ImageDraw.Draw(img)
+    try:
+        font = ImageFont.truetype("arial.ttf", 22)
+    except Exception:
+        font = ImageFont.load_default()
+
+    lines = [
+        "Samrat Cloud Hosting Ltd",
+        "GSTIN: 27AABCU9603R1ZM",
+        "Invoice No: INV-LOC-901",
+        "Date: 2026-12-08",
+        "Cloud Server Plan    2   500.00   1000.00",
+        "Domain Renewal       1   200.00    200.00",
+        "Subtotal: 1200.00",
+        "GST: 216.00",
+        "Discount: 16.00",
+        "Grand Total: 1400.00",
+    ]
+    y = 30
+    for ln in lines:
+        draw.text((40, y), ln, fill="black", font=font)
+        y += 42
+
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def test_local_ocr_png_image_extraction(client: TestClient, monkeypatch):
+    from services import text_extraction
+
+    monkeypatch.setattr(text_extraction.settings, "LLAMA_CLOUD_API_KEY", "")
+    png_bytes = _build_sample_invoice_png_bytes()
+    res = client.post(
+        "/api/ocr/extract",
+        files={"file": ("receipt_sample.png", png_bytes, "image/png")},
+    )
+    assert res.status_code == 200
+    data = res.json()
+    assert data["model_used"] == "local-rapidocr"
+    assert data["ocr_provider_used"] == "fallback_ocr"
+    assert "Samrat" in data["vendor_name"]
+    assert data["invoice_number"] == "INV-LOC-901"
+    assert data["date"] == "2026-12-08"
+    assert data["vendor_gstin"] == "27AABCU9603R1ZM"
+    assert data["math_validation"]["computed_total"] > 0
+    assert "Samrat Cloud Hosting" in data["raw_text"]
+
+
+def test_local_ocr_native_pdf_extraction(client: TestClient, monkeypatch):
+    import io
+    from reportlab.pdfgen import canvas
+    from services import text_extraction
+
+    monkeypatch.setattr(text_extraction.settings, "LLAMA_CLOUD_API_KEY", "")
+
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf)
+    c.setFont("Helvetica", 12)
+    c.drawString(50, 780, "Vendor: Apex Office Supplies")
+    c.drawString(50, 760, "Invoice No: BILL-PDF-404")
+    c.drawString(50, 740, "Date: 08/12/2026")
+    c.drawString(50, 700, "Printer Paper Box  2  450.00  900.00")
+    c.drawString(50, 660, "Subtotal: 900.00")
+    c.drawString(50, 640, "Tax: 90.00")
+    c.drawString(50, 620, "Discount: 40.00")
+    c.drawString(50, 600, "Grand Total: 950.00")
+    c.showPage()
+    c.save()
+
+    res = client.post(
+        "/api/ocr/extract",
+        files={"file": ("native_bill.pdf", buf.getvalue(), "application/pdf")},
+    )
+    assert res.status_code == 200
+    data = res.json()
+    assert data["model_used"] == "local-pdfplumber"
+    assert data["ocr_provider_used"] == "fallback_ocr"
+    assert data["vendor_name"] == "Apex Office Supplies"
+    assert data["invoice_number"] == "BILL-PDF-404"
+    assert data["date"] == "2026-12-08"
+    assert data["category"] == "Office Supplies"
+    assert data["math_validation"]["computed_subtotal"] == 900.0
+    assert data["math_validation"]["tax"] == 90.0
+    assert data["math_validation"]["discount"] == 40.0
+    assert data["math_validation"]["computed_total"] == 950.0
+    assert data["math_validation"]["has_discrepancy"] is False
+    assert "Printer Paper Box" in data["raw_text"]
+
+
+def test_local_ocr_scanned_pdf_pymupdf_fallback(client: TestClient, monkeypatch):
+    import io
+    from reportlab.lib.utils import ImageReader
+    from reportlab.pdfgen import canvas
+    from services import text_extraction
+
+    monkeypatch.setattr(text_extraction.settings, "LLAMA_CLOUD_API_KEY", "")
+
+    png_bytes = _build_sample_invoice_png_bytes()
+    pdf_buf = io.BytesIO()
+    c = canvas.Canvas(pdf_buf)
+    c.drawImage(ImageReader(io.BytesIO(png_bytes)), 30, 350, width=520, height=300)
+    c.showPage()
+    c.save()
+
+    res = client.post(
+        "/api/ocr/extract",
+        files={"file": ("scanned_bill.pdf", pdf_buf.getvalue(), "application/pdf")},
+    )
+    assert res.status_code == 200
+    data = res.json()
+    assert data["model_used"] == "local-pymupdf-rapidocr"
+    assert data["ocr_provider_used"] == "fallback_ocr"
+    assert data["invoice_number"] == "INV-LOC-901"
+    assert "Samrat" in data["raw_text"]
+
+
+def test_llamaparse_v2_happy_path_and_cleanup(client: TestClient, monkeypatch):
+    from services import text_extraction
+
+    deleted_ids: list[str] = []
+    parse_calls: list[dict] = []
+
+    class FakeFiles:
+        async def create(self, *, file, purpose):
+            assert purpose == "parse"
+            return SimpleNamespace(id="file-llama-123")
+
+        async def delete(self, file_id):
+            deleted_ids.append(file_id)
+
+    class FakeParsing:
+        async def parse(self, **kwargs):
+            parse_calls.append(kwargs)
+            md = (
+                "# Samrat Cloud Services\n"
+                "**GSTIN:** 27AABCU9603R1ZM\n"
+                "**Invoice No:** INV-LP-2026\n"
+                "**Date:** 2026-12-08\n\n"
+                "| Item | Qty | Unit Price | Total |\n"
+                "| --- | --- | --- | --- |\n"
+                "| Cloud GPU Node | 2 | 500.00 | 1000.00 |\n"
+                "| Storage Addon | 1 | 200.00 | 200.00 |\n\n"
+                "**Subtotal:** 1200.00\n"
+                "**GST:** 216.00\n"
+                "**Discount:** 16.00\n"
+                "**Grand Total:** 1400.00\n"
+            )
+            return SimpleNamespace(
+                markdown_full=md,
+                text_full="Samrat Cloud Services INV-LP-2026",
+                markdown=None,
+                text=None,
+            )
+
+    class FakeAsyncLlamaCloud:
+        def __init__(self, *, api_key, max_retries=5):
+            assert api_key == "llx-test-key"
+            assert max_retries == 5
+            self.files = FakeFiles()
+            self.parsing = FakeParsing()
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+    monkeypatch.setattr(text_extraction.settings, "LLAMA_CLOUD_API_KEY", "llx-test-key")
+    monkeypatch.setattr(text_extraction.settings, "LLAMAPARSE_DEFAULT_TIER", "cost_effective")
+    monkeypatch.setattr(text_extraction, "AsyncLlamaCloud", FakeAsyncLlamaCloud)
+
+    png_bytes = _build_sample_invoice_png_bytes()
+    res = client.post(
+        "/api/ocr/extract",
+        files={"file": ("llama_receipt.png", png_bytes, "image/png")},
+    )
+    assert res.status_code == 200
+    data = res.json()
+    assert data["ocr_provider_used"] == "llamaparse"
+    assert data["model_used"] == "llamaparse:cost_effective"
+    assert data["vendor_name"] == "Samrat Cloud Services"
+    assert data["invoice_number"] == "INV-LP-2026"
+    assert data["math_validation"]["computed_subtotal"] == 1200.0
+    assert data["math_validation"]["tax"] == 216.0
+    assert data["math_validation"]["discount"] == 16.0
+    assert data["math_validation"]["computed_total"] == 1400.0
+    assert data["math_validation"]["has_discrepancy"] is False
+    assert "| Cloud GPU Node |" in data["raw_text"]
+
+    assert len(parse_calls) == 1
+    assert parse_calls[0]["tier"] == "cost_effective"
+    assert parse_calls[0]["version"] == "latest"
+    assert parse_calls[0]["expand"] == ["text", "markdown"]
+    assert deleted_ids == ["file-llama-123"]
+
+
+def test_llamaparse_error_triggers_safe_fallback_and_cleanup(client: TestClient, monkeypatch):
+    from services import text_extraction
+
+    deleted_ids: list[str] = []
+
+    class FakeFiles:
+        async def create(self, *, file, purpose):
+            return SimpleNamespace(id="file-llama-err")
+
+        async def delete(self, file_id):
+            deleted_ids.append(file_id)
+
+    class FakeParsing:
+        async def parse(self, **_kwargs):
+            raise TimeoutError("LlamaCloud timed out")
+
+    class FakeAsyncLlamaCloud:
+        def __init__(self, *, api_key, max_retries=5):
+            self.files = FakeFiles()
+            self.parsing = FakeParsing()
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+    monkeypatch.setattr(text_extraction.settings, "LLAMA_CLOUD_API_KEY", "llx-test-key")
+    monkeypatch.setattr(text_extraction, "AsyncLlamaCloud", FakeAsyncLlamaCloud)
+
+    png_bytes = _build_sample_invoice_png_bytes()
+    res = client.post(
+        "/api/ocr/extract",
+        files={"file": ("fallback_receipt.png", png_bytes, "image/png")},
+    )
+    assert res.status_code == 200
+    data = res.json()
+    assert data["ocr_provider_used"] == "fallback_ocr"
+    assert data["model_used"] == "local-rapidocr"
+    assert deleted_ids == ["file-llama-err"]
+
+
+def test_llamaparse_html_table_and_inclusive_gst_parsing():
+    from app.services.local_ocr_service import parse_receipt_text
+    from app.services.math_validator import validate_and_compute_math
+    from app.schemas import LineItemInput
+
+    # Case 1: HTML table with USD currency and "3hrs" (must detect USD, not INR)
+    html_usd = """
+    # receipt
+    FROM
+    East Repair Inc.
+    RECEIPT # US-001
+    RECEIPT DATE 11/02/2019
+    <table><thead><tr><th>QTY</th><th>DESCRIPTION</th><th>UNIT PRICE</th><th>AMOUNT</th></tr></thead>
+    <tbody>
+      <tr><td>1</td><td>Front brake cables</td><td>100.00</td><td>100.00</td></tr>
+      <tr><td>2</td><td>Pedal arms</td><td>15.00</td><td>30.00</td></tr>
+      <tr><td>3</td><td>Labor 3hrs</td><td>5.00</td><td>15.00</td></tr>
+    </tbody></table>
+    <table><tr><td>Subtotal</td><td>145.00</td></tr><tr><td>Sales Tax 6.25%</td><td>9.06</td></tr><tr><td><b>TOTAL</b></td><td><b>$154.06</b></td></tr></table>
+    """
+    p1 = parse_receipt_text(html_usd)
+    assert p1.vendor_name == "East Repair Inc."
+    assert p1.currency == "USD"
+    assert p1.invoice_number == "US-001"
+    assert len(p1.items) == 3
+    m1 = validate_and_compute_math(
+        [LineItemInput(name=i.name, qty=i.qty, unit_price=i.unit_price, line_total=i.line_total) for i in p1.items],
+        tax=p1.tax,
+        discount=p1.discount,
+        reported_total=p1.total,
+    )
+    assert m1.computed_total == 154.06
+    assert m1.has_discrepancy is False
+
+    # Case 2: Retail MRP GST-inclusive bill (must not double-add GST Summary tax)
+    html_mrp = """
+    # CARRY MART HYPERMARKET
+    GSTIN :29AAOFC5416GIZA
+    <table><thead><tr><th>Bill No</th><th>H-127142</th></tr><tr><th>Date</th><th>06/12/26</th></tr></thead></table>
+    <table><thead><tr><th>Item</th><th>MRP</th><th>QTY</th><th>Price</th><th>Amount</th></tr></thead>
+    <tbody>
+      <tr><td>EXO BAR 190G</td><td>5.00</td><td>1.00</td><td>5.00</td><td>5.00</td></tr>
+      <tr><td>SOAP BOX</td><td>45.00</td><td>1.00</td><td>43.00</td><td>43.00</td></tr>
+    </tbody></table>
+    <table><tr><td>Total</td><td>48.00</td></tr></table>
+    **Saved** **2.00**
+    <table><thead><tr><th>GST %</th><th>Taxable</th><th>GST</th><th>CGST</th><th>SGST</th></tr></thead>
+    <tbody><tr><td>Total</td><td>40.68</td><td>7.32</td><td>3.66</td><td>3.66</td></tr></tbody></table>
+    """
+    p2 = parse_receipt_text(html_mrp)
+    assert p2.vendor_name == "CARRY MART HYPERMARKET"
+    assert p2.invoice_number == "H-127142"
+    assert p2.date == "2026-12-06"
+    assert p2.tax == 0.0
+    assert p2.discount == 0.0
+    assert p2.total == 48.0
+    assert len(p2.items) == 2
+
+
+def test_one_time_vendor_first_acceptance_workflow(client: TestClient, monkeypatch):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "OWNER_EMAIL", "owner@aisamrat.com")
+
+    # 1. Owner registers / logs in -> auto-promoted OWNER + APPROVED + first_login_accepted=True
+    owner_res = client.post(
+        "/api/auth/sync",
+        json={
+            "firebase_uid": "uid-owner-1",
+            "email": "OWNER@aisamrat.com",
+            "display_name": "Samrat Owner",
+        },
+    )
+    assert owner_res.status_code == 200
+    owner = owner_res.json()
+    assert owner["role"] == "OWNER"
+    assert owner["approval_status"] == "APPROVED"
+    assert owner["first_login_accepted"] is True
+
+    # 2. Vendor registers / logs in for the first time -> PENDING + first_login_accepted=False
+    v_res = client.post(
+        "/api/auth/sync",
+        json={
+            "firebase_uid": "uid-vendor-1",
+            "email": "shop1@vendor.in",
+            "display_name": "Shop One",
+        },
+    )
+    assert v_res.status_code == 200
+    vendor = v_res.json()
+    assert vendor["role"] == "VENDOR"
+    assert vendor["approval_status"] == "PENDING"
+    assert vendor["first_login_accepted"] is False
+
+    # 3. Repeated login while unapproved stays PENDING
+    v_retry = client.post(
+        "/api/auth/sync",
+        json={"firebase_uid": "uid-vendor-1", "email": "shop1@vendor.in"},
+    )
+    assert v_retry.status_code == 200
+    assert v_retry.json()["approval_status"] == "PENDING"
+    assert v_retry.json()["first_login_accepted"] is False
+
+    # 4. Non-owner cannot list or approve vendors
+    forbidden = client.get("/api/auth/vendors?owner_uid=uid-vendor-1")
+    assert forbidden.status_code == 403
+    forbidden_approve = client.post(
+        f"/api/auth/vendors/{vendor['id']}/approve?owner_uid=uid-vendor-1"
+    )
+    assert forbidden_approve.status_code == 403
+
+    # 5. Owner lists vendors and approves vendor once
+    listed = client.get("/api/auth/vendors?owner_uid=uid-owner-1")
+    assert listed.status_code == 200
+    assert len(listed.json()) == 1
+    assert listed.json()[0]["approval_status"] == "PENDING"
+
+    approved = client.post(
+        f"/api/auth/vendors/{vendor['id']}/approve?owner_uid=uid-owner-1"
+    )
+    assert approved.status_code == 200
+    assert approved.json()["approval_status"] == "APPROVED"
+    assert approved.json()["first_login_accepted"] is True
+
+    # 6. Future vendor logins pass immediately without re-approval
+    v_future = client.post(
+        "/api/auth/sync",
+        json={"firebase_uid": "uid-vendor-1", "email": "shop1@vendor.in"},
+    )
+    assert v_future.status_code == 200
+    assert v_future.json()["approval_status"] == "APPROVED"
+    assert v_future.json()["first_login_accepted"] is True

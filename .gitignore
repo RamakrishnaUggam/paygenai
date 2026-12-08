@@ -1,0 +1,49 @@
+# Neon & local environment secrets (keep *.env.example templates)
+.neon
+.env
+.env.*
+backend/.env
+backend/.env.*
+frontend/.env
+frontend/.env.*
+!.env.example
+!backend/.env.example
+!frontend/.env.example
+
+# Local SQLite databases
+*.db
+*.sqlite
+*.sqlite3
+backend/*.db
+
+# Python virtual environments & bytecode
+.venv/
+venv/
+env/
+backend/.venv/
+**/__pycache__/
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+
+# Node dependencies & build artifacts
+node_modules/
+frontend/node_modules/
+frontend/dist/
+dist/
+build/
+
+# Runtime generated uploads, PDFs & logos
+backend/storage/uploads/*
+backend/storage/pdfs/*
+backend/storage/logos/*
+!backend/storage/uploads/.gitkeep
+!backend/storage/pdfs/.gitkeep
+!backend/storage/logos/.gitkeep
+
+# OS & editor clutter
+.DS_Store
+Thumbs.db
+*.log
+*.tsbuildinfo

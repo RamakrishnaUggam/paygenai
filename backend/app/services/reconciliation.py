@@ -1,0 +1,95 @@
+from __future__ import annotations
+
+from collections import defaultdict
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from sqlalchemy.orm import Session
+
+from app.models import Transaction
+from app.schemas import ReconciliationAlert
+
+
+def run_reconciliation_checks(db: Session) -> list[ReconciliationAlert]:
+    """
+    Phase 4 Reconciliation Alerts Engine:
+    1. SUCCESS payments missing a generated PDF receipt.
+    2. Duplicate invoice numbers.
+    3. Unpaid/overdue expense bills.
+    """
+    transactions = db.query(Transaction).order_by(Transaction.created_at.desc()).all()
+    alerts: list[ReconciliationAlert] = []
+
+    # 1. SUCCESS payments missing a PDF on disk
+    for tx in transactions:
+        if tx.status == "SUCCESS":
+            has_valid_pdf = bool(tx.pdf_path and Path(tx.pdf_path).exists())
+            if not has_valid_pdf:
+                alerts.append(
+                    ReconciliationAlert(
+                        id=f"missing-pdf-{tx.id}",
+                        severity="high",
+                        alert_type="MISSING_PDF",
+                        title=f"Missing PDF for Verified Receipt #{tx.invoice_number}",
+                        description=(
+                            f"{tx.type} transaction #{tx.id} ({tx.vendor_or_customer_name}) has status SUCCESS "
+                            f"for ${float(tx.total_amount):,.2f}, but no ReportLab PDF exists on disk."
+                        ),
+                        transaction_ids=[tx.id],
+                        invoice_number=tx.invoice_number,
+                    )
+                )
+
+    # 2. Duplicate invoice numbers (excluding cancelled)
+    by_invoice: dict[str, list[Transaction]] = defaultdict(list)
+    for tx in transactions:
+        if tx.status != "CANCELLED":
+            key = tx.invoice_number.strip().upper()
+            if key:
+                by_invoice[key].append(tx)
+
+    for inv_key, group in by_invoice.items():
+        if len(group) > 1:
+            ids = [t.id for t in group]
+            names = ", ".join(t.vendor_or_customer_name for t in group[:3])
+            alerts.append(
+                ReconciliationAlert(
+                    id=f"dup-inv-{inv_key}",
+                    severity="high",
+                    alert_type="DUPLICATE_INVOICE",
+                    title=f"Duplicate Invoice Number: {group[0].invoice_number}",
+                    description=(
+                        f"Invoice '{group[0].invoice_number}' appears {len(group)} times across "
+                        f"transaction IDs {ids} ({names}). Review for potential double-entry."
+                    ),
+                    transaction_ids=ids,
+                    invoice_number=group[0].invoice_number,
+                )
+            )
+
+    # 3. Unpaid / overdue expense bills
+    now = datetime.now(timezone.utc)
+    overdue_cutoff = now - timedelta(days=7)
+    for tx in transactions:
+        if tx.type == "EXPENSE" and not tx.is_paid and tx.status not in ("CANCELLED", "REFUNDED", "FAILED"):
+            pay_dt = tx.payment_date
+            if pay_dt.tzinfo is None:
+                pay_dt = pay_dt.replace(tzinfo=timezone.utc)
+            is_overdue = pay_dt < overdue_cutoff
+            alerts.append(
+                ReconciliationAlert(
+                    id=f"unpaid-exp-{tx.id}",
+                    severity="high" if is_overdue else "medium",
+                    alert_type="UNPAID_EXPENSE",
+                    title=(
+                        f"{'Overdue' if is_overdue else 'Unpaid'} Expense Bill #{tx.invoice_number}"
+                    ),
+                    description=(
+                        f"Bill from {tx.vendor_or_customer_name} (${float(tx.total_amount):,.2f}, "
+                        f"Dept: {tx.department}) is marked unpaid since {pay_dt.strftime('%Y-%m-%d')}."
+                    ),
+                    transaction_ids=[tx.id],
+                    invoice_number=tx.invoice_number,
+                )
+            )
+
+    return alerts
