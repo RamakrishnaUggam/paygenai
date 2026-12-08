@@ -93,7 +93,7 @@ export const PublicReceiptPage: React.FC<PublicReceiptPageProps> = ({ transactio
             <span>PayGen AI Verified Live Receipt</span>
           </div>
           <div className="flex items-center gap-2">
-            {transaction.pdf_exists && (
+            {(transaction.pdf_exists || transaction.status === "SUCCESS") && (
               <a
                 href={api.getPdfUrl(transaction.id)}
                 target="_blank"

@@ -758,3 +758,38 @@ def test_email_brevo_https_and_smtp_ipv4_fallback_error(client: TestClient, monk
     fail_log = fail_res.json()
     assert fail_log["status"] == "FAILED"
     assert "BREVO_API_KEY or RESEND_API_KEY" in fail_log["smtp_response"]
+
+
+def test_health_reports_brevo_provider_and_pdf_auto_regenerates(client: TestClient, monkeypatch):
+    from app import main as app_main
+
+    monkeypatch.setattr(app_main.settings, "BREVO_API_KEY", "xkeysib-health-check")
+    health = client.get("/api/health").json()
+    assert health["brevo_configured"] is True
+    assert health["email_provider"] == "brevo"
+
+    tx = client.post(
+        "/api/transactions",
+        json={
+            "type": "INCOME",
+            "status": "SUCCESS",
+            "vendor_or_customer_name": "Ephemeral Disk Buyer",
+            "currency": "INR",
+            "invoice_number": "INV-EPHEM-01",
+            "category": "Retail",
+            "department": "Online",
+            "items": [{"name": "Item A", "qty": 1, "unit_price": 120.0}],
+            "tax": 0.0,
+            "discount": 0.0,
+            "auto_send_email": False,
+        },
+    ).json()
+
+    pdf_file = Path(tx["pdf_path"])
+    assert pdf_file.exists()
+    pdf_file.unlink()
+    assert not pdf_file.exists()
+
+    regen_res = client.get(f"/api/transactions/{tx['id']}/pdf")
+    assert regen_res.status_code == 200
+    assert regen_res.content.startswith(b"%PDF-")

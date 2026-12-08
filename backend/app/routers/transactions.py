@@ -353,7 +353,16 @@ def download_transaction_pdf(transaction_id: int, db: Session = Depends(get_db))
             detail="PDF receipts are only available for verified SUCCESS transactions.",
         )
     if not tx.pdf_path or not Path(tx.pdf_path).exists():
-        raise HTTPException(status_code=404, detail="PDF has not been generated yet for this transaction.")
+        design = (
+            db.query(ReceiptDesign)
+            .filter(ReceiptDesign.transaction_id == tx.id)
+            .order_by(ReceiptDesign.id.desc())
+            .first()
+        )
+        pdf_path = generate_receipt_pdf(tx, design=design)
+        tx.pdf_path = str(pdf_path)
+        db.commit()
+        db.refresh(tx)
     return FileResponse(
         path=tx.pdf_path,
         media_type="application/pdf",

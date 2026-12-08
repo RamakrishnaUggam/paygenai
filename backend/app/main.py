@@ -49,7 +49,18 @@ def health_check():
     gemini_configured = bool(
         settings.GEMINI_API_KEY and settings.GEMINI_API_KEY != "your_gemini_api_key_here"
     )
+    brevo_configured = bool(settings.BREVO_API_KEY)
+    resend_configured = bool(settings.RESEND_API_KEY)
     smtp_configured = bool(settings.SMTP_USER and settings.SMTP_PASS)
+    email_provider = (
+        "brevo"
+        if brevo_configured
+        else "resend"
+        if resend_configured
+        else "smtp"
+        if smtp_configured
+        else "unconfigured"
+    )
     return {
         "status": "ok",
         "app": "PayGen AI",
@@ -57,5 +68,8 @@ def health_check():
         "database": db_type,
         "gemini_model": settings.GEMINI_MODEL,
         "gemini_configured": gemini_configured,
+        "brevo_configured": brevo_configured,
+        "resend_configured": resend_configured,
         "smtp_configured": smtp_configured,
+        "email_provider": email_provider,
     }
