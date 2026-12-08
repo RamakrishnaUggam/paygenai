@@ -47,12 +47,12 @@
   .corporate-card {
     background-color: var(--color-surface);
     border: 1px solid var(--color-border);
-    border-radius: 0.75rem;
-    box-shadow: 0 4px 18px rgba(9, 30, 83, 0.08);
+    border-radius: 0.875rem;
+    box-shadow: 0 8px 24px rgba(15, 45, 122, 0.08);
   }
 
   :root.dark .corporate-card {
-    box-shadow: 0 8px 24px rgba(2, 8, 23, 0.45);
+    box-shadow: 0 10px 28px rgba(2, 8, 23, 0.55);
   }
 
   .corporate-input {
@@ -73,8 +73,8 @@
 
   .corporate-input:focus {
     outline: none;
-    border-color: var(--color-button);
-    box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.28);
+    border-color: var(--color-accent);
+    box-shadow: 0 0 0 3px rgba(14, 165, 233, 0.25);
   }
 
   .corporate-btn-primary {
@@ -83,16 +83,18 @@
     justify-content: center;
     gap: 0.5rem;
     border-radius: 0.5rem;
-    background-color: var(--color-button);
+    background: linear-gradient(135deg, #1D4ED8 0%, #0EA5E9 100%);
     padding: 0.5rem 1rem;
     font-size: 0.875rem;
     font-weight: 600;
     color: #FFFFFF;
+    box-shadow: 0 4px 12px rgba(14, 165, 233, 0.25);
     transition: all 0.15s ease;
   }
 
   .corporate-btn-primary:hover:not(:disabled) {
-    background-color: #174EA6;
+    background: linear-gradient(135deg, #174EA6 0%, #0284C7 100%);
+    box-shadow: 0 6px 16px rgba(14, 165, 233, 0.35);
   }
 
   .corporate-btn-primary:disabled {

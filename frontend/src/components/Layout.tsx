@@ -69,9 +69,9 @@ export const Layout: React.FC<LayoutProps> = ({
   const navItems = BASE_NAV_ITEMS.filter((item) => !item.ownerOnly || isOwner);
 
   return (
-    <div className="app-shell min-h-screen flex flex-col md:flex-row bg-[#F5F8FC] dark:bg-[#071126] text-[#091E53] dark:text-[#F1F5F9]">
+    <div className="app-shell min-h-screen flex flex-col md:flex-row bg-[radial-gradient(circle_at_top_right,_#E0F2FE_0%,_#F5F8FC_45%,_#EFF6FF_100%)] dark:bg-[radial-gradient(circle_at_top_right,_#13295A_0%,_#071126_55%,_#040B1A_100%)] text-[#091E53] dark:text-[#F1F5F9]">
       {/* Primary Sidebar */}
-      <aside className="w-full md:w-64 shrink-0 bg-[#091E53] dark:bg-[#0D1B38] text-[#FFFFFF] flex flex-col border-b md:border-b-0 md:border-r border-[#D5DFEA] dark:border-[#1E3A6E]">
+      <aside className="w-full md:w-64 shrink-0 bg-gradient-to-b from-[#091E53] via-[#0F2D7A] to-[#0A225C] dark:from-[#0A1736] dark:via-[#0D1B38] dark:to-[#071126] text-[#FFFFFF] flex flex-col border-b md:border-b-0 md:border-r border-[#D5DFEA] dark:border-[#1E3A6E]">
         <div className="px-5 py-4 border-b border-[#174EA6]/60 dark:border-[#1E3A6E] space-y-2.5">
           <div className="rounded-xl bg-[#FFFFFF] px-3 py-2 shadow-sm flex items-center justify-center">
             <img
@@ -107,7 +107,7 @@ export const Layout: React.FC<LayoutProps> = ({
                 onClick={() => onSelectTab(item.id)}
                 className={`w-auto md:w-full whitespace-nowrap flex items-center justify-between gap-2.5 rounded-xl px-3 py-2.5 text-left transition shrink-0 ${
                   isActive
-                    ? "bg-[#174EA6] dark:bg-[#13264D] text-[#FFFFFF] border border-[#00C2E8]/60 dark:border-[#38BDF8]/70 shadow-sm"
+                    ? "bg-gradient-to-r from-[#1D4ED8] to-[#0EA5E9] dark:from-[#1E40AF] dark:to-[#0284C7] text-[#FFFFFF] border border-[#38BDF8]/70 shadow-sm"
                     : "text-[#D5DFEA] hover:bg-[#174EA6]/50 dark:hover:bg-[#13264D]/80 hover:text-[#FFFFFF] border border-transparent"
                 }`}
               >

@@ -1,21 +1,17 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
-  Calculator,
-  CheckCircle2,
   Download,
   ExternalLink,
   Plus,
-  QrCode,
-  ShieldCheck,
   Trash2,
 } from "lucide-react";
 import { api } from "../api/client";
+import { ReceiptPreviewCard } from "../components/ReceiptPreviewCard";
 import { StatusBadge } from "../components/StatusBadge";
 import type {
   CurrencyCode,
-  LineItemInput,
-  MathValidationResult,
+  ReceiptThemeConfig,
   SavedDesign,
   Transaction,
   TransactionStatus,
@@ -29,6 +25,35 @@ interface ManualReceiptPageProps {
   vendorProfile: VendorProfile | null;
   onCreated: () => Promise<void>;
 }
+
+interface DraftLineItem {
+  name: string;
+  qty: string;
+  unit_price: string;
+}
+
+const DEFAULT_PREVIEW_THEME: ReceiptThemeConfig = {
+  layout_type: "corporate_modern",
+  header_style: "banner_solid",
+  table_style: "solid_header",
+  font_style: "modern_sans",
+  primary_color: "#091E53",
+  secondary_color: "#174EA6",
+  accent_color: "#00C2E8",
+  surface_color: "#FFFFFF",
+  border_color: "#D5DFEA",
+  show_logo: true,
+  show_tax_breakdown: true,
+  show_discount_row: true,
+  show_department_badge: true,
+  show_payment_stamp: true,
+  show_notes_footer: true,
+  footer_note: "Thank you for your business. Generated and verified by PayGen AI.",
+  category_badge_label: "OFFICIAL RECEIPT",
+  rationale: "",
+};
+
+const roundMoney = (val: number) => Math.round(val * 100) / 100;
 
 export const ManualReceiptPage: React.FC<ManualReceiptPageProps> = ({
   ownerUid,
@@ -46,15 +71,13 @@ export const ManualReceiptPage: React.FC<ManualReceiptPageProps> = ({
   const [invoiceNumber, setInvoiceNumber] = useState(`INV-${Date.now().toString().slice(-6)}`);
   const [category, setCategory] = useState("Professional Services");
   const [department, setDepartment] = useState("Finance");
-  const [tax, setTax] = useState<number>(0);
-  const [discount, setDiscount] = useState<number>(0);
-  const [reportedTotal, setReportedTotal] = useState<string>("");
+  const [taxInput, setTaxInput] = useState<string>("");
+  const [discountInput, setDiscountInput] = useState<string>("");
   const [autoSendEmail, setAutoSendEmail] = useState(true);
-  const [items, setItems] = useState<LineItemInput[]>([
-    { name: "Product / Service", qty: 1, unit_price: 1000 },
+  const [items, setItems] = useState<DraftLineItem[]>([
+    { name: "", qty: "", unit_price: "" },
   ]);
 
-  const [mathCheck, setMathCheck] = useState<MathValidationResult | null>(null);
   const [createdTx, setCreatedTx] = useState<Transaction | null>(null);
   const [savedDesigns, setSavedDesigns] = useState<SavedDesign[]>([]);
   const [selectedDesignId, setSelectedDesignId] = useState<number | "">("");
@@ -82,33 +105,70 @@ export const ManualReceiptPage: React.FC<ManualReceiptPageProps> = ({
     }
   }, [vendorProfile]);
 
-  const addItem = () => setItems([...items, { name: "", qty: 1, unit_price: 0 }]);
+  const addItem = () => setItems([...items, { name: "", qty: "", unit_price: "" }]);
   const removeItem = (idx: number) => {
     if (items.length > 1) setItems(items.filter((_, i) => i !== idx));
   };
-  const updateItem = (idx: number, patch: Partial<LineItemInput>) => {
+  const updateItem = (idx: number, patch: Partial<DraftLineItem>) => {
     setItems(items.map((item, i) => (i === idx ? { ...item, ...patch } : item)));
   };
 
-  const handleRunPythonMathCheck = async () => {
-    setError(null);
-    try {
-      const res = await api.validateMath({
-        items,
-        tax,
-        discount,
-        reported_total: reportedTotal.trim() ? Number(reportedTotal) : null,
-      });
-      setMathCheck(res);
-    } catch (err) {
-      setError((err as Error).message);
+  // Real-time automatic calculation
+  const liveCalc = useMemo(() => {
+    const computedItems = items.map((item) => {
+      const qtyNum = Math.max(0, parseFloat(item.qty) || 0);
+      const priceNum = Math.max(0, parseFloat(item.unit_price) || 0);
+      const lineTotal = roundMoney(qtyNum * priceNum);
+      return {
+        name: item.name,
+        qty: qtyNum,
+        unit_price: roundMoney(priceNum),
+        line_total: lineTotal,
+      };
+    });
+    const subtotal = roundMoney(computedItems.reduce((sum, it) => sum + it.line_total, 0));
+    const tax = roundMoney(Math.max(0, parseFloat(taxInput) || 0));
+    const discount = roundMoney(Math.max(0, parseFloat(discountInput) || 0));
+    const total = roundMoney(Math.max(0, subtotal + tax - discount));
+    return { computedItems, subtotal, tax, discount, total };
+  }, [items, taxInput, discountInput]);
+
+  const selectedDesign = useMemo(
+    () => savedDesigns.find((d) => d.id === selectedDesignId) || null,
+    [savedDesigns, selectedDesignId]
+  );
+
+  const activePreviewTheme: ReceiptThemeConfig = useMemo(() => {
+    if (selectedDesign) {
+      return { ...DEFAULT_PREVIEW_THEME, ...selectedDesign.theme_config };
     }
-  };
+    return {
+      ...DEFAULT_PREVIEW_THEME,
+      category_badge_label:
+        status === "PENDING" ? "PENDING PAYMENT" : `${category.toUpperCase()} RECEIPT`,
+    };
+  }, [selectedDesign, status, category]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setSubmitting(true);
     setError(null);
+
+    const normalizedItems = items.map((item) => ({
+      name: item.name.trim(),
+      qty: parseFloat(item.qty),
+      unit_price: parseFloat(item.unit_price),
+    }));
+
+    if (
+      normalizedItems.some(
+        (it) => !it.name || !Number.isFinite(it.qty) || it.qty <= 0 || !Number.isFinite(it.unit_price) || it.unit_price < 0
+      )
+    ) {
+      setError("Please fill every line item with a description, quantity (> 0), and unit value.");
+      return;
+    }
+
+    setSubmitting(true);
     setCreatedTx(null);
     try {
       const created = await api.createTransaction({
@@ -124,16 +184,14 @@ export const ManualReceiptPage: React.FC<ManualReceiptPageProps> = ({
         invoice_number: invoiceNumber,
         category,
         department,
-        items,
-        tax,
-        discount,
-        reported_total: reportedTotal.trim() ? Number(reportedTotal) : null,
+        items: normalizedItems,
+        tax: liveCalc.tax,
+        discount: liveCalc.discount,
         is_paid: status === "SUCCESS",
         auto_send_email: autoSendEmail,
         saved_design_id: selectedDesignId === "" ? null : Number(selectedDesignId),
       });
       setCreatedTx(created);
-      if (created.math_validation) setMathCheck(created.math_validation);
       setInvoiceNumber(`INV-${Date.now().toString().slice(-6)}`);
       await onCreated();
     } catch (err) {
@@ -144,17 +202,18 @@ export const ManualReceiptPage: React.FC<ManualReceiptPageProps> = ({
   };
 
   return (
-    <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
-      <form onSubmit={handleSubmit} className="xl:col-span-2 corporate-card p-6 space-y-6">
+    <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+      {/* LEFT: Create Receipt Form */}
+      <form onSubmit={handleSubmit} className="xl:col-span-7 corporate-card p-6 space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[#D5DFEA]">
           <h2 className="text-lg font-bold text-[#091E53]">Create Receipt</h2>
           <div className="flex rounded-lg border border-[#D5DFEA] overflow-hidden text-xs font-bold">
             <button
               type="button"
               onClick={() => setTxType("INCOME")}
-              className={`px-3.5 py-2 ${
+              className={`px-3.5 py-2 transition ${
                 txType === "INCOME"
-                  ? "bg-[#091E53] text-[#FFFFFF]"
+                  ? "bg-gradient-to-r from-[#1D4ED8] to-[#0EA5E9] text-[#FFFFFF]"
                   : "bg-[#FFFFFF] text-[#091E53] hover:bg-[#F5F8FC]"
               }`}
             >
@@ -163,9 +222,9 @@ export const ManualReceiptPage: React.FC<ManualReceiptPageProps> = ({
             <button
               type="button"
               onClick={() => setTxType("EXPENSE")}
-              className={`px-3.5 py-2 ${
+              className={`px-3.5 py-2 transition ${
                 txType === "EXPENSE"
-                  ? "bg-[#091E53] text-[#FFFFFF]"
+                  ? "bg-gradient-to-r from-[#1D4ED8] to-[#0EA5E9] text-[#FFFFFF]"
                   : "bg-[#FFFFFF] text-[#091E53] hover:bg-[#F5F8FC]"
               }`}
             >
@@ -175,8 +234,8 @@ export const ManualReceiptPage: React.FC<ManualReceiptPageProps> = ({
         </div>
 
         {error && (
-          <div className="rounded-xl border border-[#091E53] bg-[#F5F8FC] px-4 py-3 text-sm text-[#091E53] flex items-center gap-2">
-            <AlertCircle className="h-4 w-4 text-[#091E53] shrink-0" />
+          <div className="rounded-xl border border-red-400/60 bg-red-500/10 px-4 py-3 text-xs font-semibold text-red-700 dark:text-red-300 flex items-center gap-2">
+            <AlertCircle className="h-4 w-4 shrink-0" />
             <span>{error}</span>
           </div>
         )}
@@ -313,28 +372,20 @@ export const ManualReceiptPage: React.FC<ManualReceiptPageProps> = ({
               <label className="text-xs font-semibold text-[#091E53]">
                 Receipt Design Template
               </label>
-              {selectedDesignId !== "" && (
+              {selectedDesign && (
                 <div className="flex items-center gap-1">
-                  {(() => {
-                    const sd = savedDesigns.find((d) => d.id === selectedDesignId);
-                    if (!sd) return null;
-                    return (
-                      <>
-                        <span
-                          className="h-3.5 w-3.5 rounded-full border border-white/60"
-                          style={{ backgroundColor: sd.theme_config.primary_color }}
-                        />
-                        <span
-                          className="h-3.5 w-3.5 rounded-full border border-white/60"
-                          style={{ backgroundColor: sd.theme_config.secondary_color }}
-                        />
-                        <span
-                          className="h-3.5 w-3.5 rounded-full border border-white/60"
-                          style={{ backgroundColor: sd.theme_config.accent_color }}
-                        />
-                      </>
-                    );
-                  })()}
+                  <span
+                    className="h-3.5 w-3.5 rounded-full border border-white/60"
+                    style={{ backgroundColor: selectedDesign.theme_config.primary_color }}
+                  />
+                  <span
+                    className="h-3.5 w-3.5 rounded-full border border-white/60"
+                    style={{ backgroundColor: selectedDesign.theme_config.secondary_color }}
+                  />
+                  <span
+                    className="h-3.5 w-3.5 rounded-full border border-white/60"
+                    style={{ backgroundColor: selectedDesign.theme_config.accent_color }}
+                  />
                 </div>
               )}
             </div>
@@ -361,7 +412,7 @@ export const ManualReceiptPage: React.FC<ManualReceiptPageProps> = ({
                     onClick={() => setSelectedDesignId(d.id)}
                     className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition ${
                       selectedDesignId === d.id
-                        ? "border-[#2476D2] bg-[#2476D2]/10 text-[#091E53]"
+                        ? "border-[#2476D2] bg-[#2476D2]/15 text-[#091E53]"
                         : "border-[#D5DFEA] bg-white text-[#475569]"
                     }`}
                   >
@@ -381,8 +432,8 @@ export const ManualReceiptPage: React.FC<ManualReceiptPageProps> = ({
           </div>
         </div>
 
-        {/* Line Items */}
-        <div className="space-y-3">
+        {/* Line Items with Blank Numeric Containers */}
+        <div className="space-y-2.5">
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-bold text-[#091E53]">Line Items</h3>
             <button type="button" onClick={addItem} className="corporate-btn-secondary text-xs px-3 py-1.5">
@@ -390,7 +441,14 @@ export const ManualReceiptPage: React.FC<ManualReceiptPageProps> = ({
             </button>
           </div>
 
-          <div className="space-y-2.5">
+          <div className="hidden sm:grid grid-cols-12 gap-2.5 px-3 text-[11px] font-bold uppercase text-[#174EA6]">
+            <div className="col-span-6">Item Description</div>
+            <div className="col-span-2">Qty</div>
+            <div className="col-span-3">Value ({currency})</div>
+            <div className="col-span-1 text-right">Del</div>
+          </div>
+
+          <div className="space-y-2">
             {items.map((item, idx) => (
               <div
                 key={idx}
@@ -405,25 +463,27 @@ export const ManualReceiptPage: React.FC<ManualReceiptPageProps> = ({
                     className="corporate-input"
                   />
                 </div>
-                <div className="col-span-4 sm:col-span-2">
+                <div className="col-span-5 sm:col-span-2">
                   <input
                     type="number"
                     step="0.01"
                     min="0.01"
                     required
                     value={item.qty}
-                    onChange={(e) => updateItem(idx, { qty: Number(e.target.value) })}
+                    onChange={(e) => updateItem(idx, { qty: e.target.value })}
+                    placeholder="Qty"
                     className="corporate-input"
                   />
                 </div>
-                <div className="col-span-6 sm:col-span-3">
+                <div className="col-span-5 sm:col-span-3">
                   <input
                     type="number"
                     step="0.01"
                     min="0"
                     required
                     value={item.unit_price}
-                    onChange={(e) => updateItem(idx, { unit_price: Number(e.target.value) })}
+                    onChange={(e) => updateItem(idx, { unit_price: e.target.value })}
+                    placeholder="Value"
                     className="corporate-input"
                   />
                 </div>
@@ -442,7 +502,7 @@ export const ManualReceiptPage: React.FC<ManualReceiptPageProps> = ({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
             <label className="block text-xs font-semibold text-[#091E53] mb-1">
               Tax / GST ({currency})
@@ -451,8 +511,9 @@ export const ManualReceiptPage: React.FC<ManualReceiptPageProps> = ({
               type="number"
               step="0.01"
               min="0"
-              value={tax}
-              onChange={(e) => setTax(Number(e.target.value))}
+              value={taxInput}
+              onChange={(e) => setTaxInput(e.target.value)}
+              placeholder="0.00"
               className="corporate-input"
             />
           </div>
@@ -464,24 +525,29 @@ export const ManualReceiptPage: React.FC<ManualReceiptPageProps> = ({
               type="number"
               step="0.01"
               min="0"
-              value={discount}
-              onChange={(e) => setDiscount(Number(e.target.value))}
+              value={discountInput}
+              onChange={(e) => setDiscountInput(e.target.value)}
+              placeholder="0.00"
               className="corporate-input"
             />
           </div>
-          <div>
-            <label className="block text-xs font-semibold text-[#091E53] mb-1">
-              Reported Total Check
-            </label>
-            <input
-              type="number"
-              step="0.01"
-              min="0"
-              value={reportedTotal}
-              onChange={(e) => setReportedTotal(e.target.value)}
-              placeholder="Optional"
-              className="corporate-input"
-            />
+        </div>
+
+        {/* Instant Live Total Bar */}
+        <div className="rounded-xl border border-[#2476D2]/30 bg-gradient-to-r from-[#091E53] to-[#174EA6] text-white px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="text-xs space-x-3 opacity-90">
+            <span>Subtotal: <strong>{formatMoney(liveCalc.subtotal, currency)}</strong></span>
+            <span>&bull;</span>
+            <span>Tax: <strong>{formatMoney(liveCalc.tax, currency)}</strong></span>
+            {liveCalc.discount > 0 && (
+              <>
+                <span>&bull;</span>
+                <span>Discount: <strong>-{formatMoney(liveCalc.discount, currency)}</strong></span>
+              </>
+            )}
+          </div>
+          <div className="text-base font-bold text-[#38BDF8]">
+            Total: {formatMoney(liveCalc.total, currency)}
           </div>
         </div>
 
@@ -493,80 +559,57 @@ export const ManualReceiptPage: React.FC<ManualReceiptPageProps> = ({
               onChange={(e) => setAutoSendEmail(e.target.checked)}
               className="h-4 w-4 rounded border-[#D5DFEA] accent-[#2476D2]"
             />
-            <span>Auto-send Gmail SMTP receipt on SUCCESS</span>
+            <span>Auto-send receipt email on SUCCESS</span>
           </label>
         )}
 
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-[#D5DFEA]">
-          <button type="button" onClick={handleRunPythonMathCheck} className="corporate-btn-secondary">
-            <Calculator className="h-4 w-4 text-[#2476D2]" />
-            Verify Math
-          </button>
-          <button type="submit" disabled={submitting} className="corporate-btn-primary px-6">
-            {submitting ? "Processing..." : `Save ${txType}`}
+        <div className="flex justify-end pt-3 border-t border-[#D5DFEA]">
+          <button type="submit" disabled={submitting} className="corporate-btn-primary px-6 py-2.5">
+            {submitting ? "Generating Receipt..." : `Save & Generate ${txType} Receipt`}
           </button>
         </div>
       </form>
 
-      <div className="space-y-4">
-        <div className="corporate-card p-5 space-y-4">
-          <div className="flex items-center gap-2 border-b border-[#D5DFEA] pb-3">
-            <ShieldCheck className="h-5 w-5 text-[#00C2E8]" />
-            <h3 className="text-sm font-bold text-[#091E53]">Python Math Verification</h3>
+      {/* RIGHT: Sticky Live Receipt Preview + Saved Result Actions */}
+      <div className="xl:col-span-5 xl:sticky xl:top-6 space-y-4">
+        <div className="corporate-card p-5 bg-[#F5F8FC] space-y-3">
+          <div className="flex items-center justify-between text-xs font-bold text-[#174EA6]">
+            <span>LIVE RECEIPT PREVIEW</span>
+            <span>
+              {txType} &bull; {status}
+            </span>
           </div>
 
-          {mathCheck ? (
-            <div className="space-y-3 text-sm">
-              <div className="flex justify-between">
-                <span className="text-[#174EA6]">Subtotal</span>
-                <span className="font-semibold">
-                  {formatMoney(mathCheck.computed_subtotal, currency)}
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-[#174EA6]">Tax / GST</span>
-                <span className="font-semibold">{formatMoney(mathCheck.tax, currency)}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-[#174EA6]">Discount</span>
-                <span className="font-semibold">-{formatMoney(mathCheck.discount, currency)}</span>
-              </div>
-              <div className="flex justify-between border-t border-[#D5DFEA] pt-2 text-base font-bold text-[#091E53]">
-                <span>Verified Total</span>
-                <span>{formatMoney(mathCheck.computed_total, currency)}</span>
-              </div>
-
-              {mathCheck.has_discrepancy ? (
-                <div className="rounded-lg border border-[#091E53] bg-[#F5F8FC] p-3 text-xs space-y-1">
-                  <div className="font-bold text-[#091E53]">Discrepancy Detected:</div>
-                  {mathCheck.discrepancies.map((d, i) => (
-                    <div key={i} className="text-[#174EA6]">
-                      &bull; {d}
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <div className="rounded-lg border border-[#00C2E8] bg-[#00C2E8]/10 p-3 text-xs font-semibold text-[#091E53] flex items-center gap-2">
-                  <CheckCircle2 className="h-4 w-4 text-[#00C2E8]" />
-                  Totals verified cleanly.
-                </div>
-              )}
-            </div>
-          ) : (
-            <p className="text-xs text-[#174EA6]">Run Verify Math or save to view totals.</p>
-          )}
+          <ReceiptPreviewCard
+            theme={activePreviewTheme}
+            shopName={vendorShopName}
+            vendorGstin={vendorGstin}
+            logoSrc={vendorProfile?.logo_data}
+            category={category}
+            department={department}
+            invoiceNumber={createdTx ? createdTx.invoice_number : invoiceNumber}
+            txType={createdTx ? createdTx.type : txType}
+            status={createdTx ? createdTx.status : status}
+            partyName={createdTx ? createdTx.vendor_or_customer_name : partyName}
+            partyEmail={createdTx ? createdTx.email : email}
+            partyGstin={createdTx ? createdTx.party_gstin : partyGstin}
+            currency={createdTx ? createdTx.currency : currency}
+            items={createdTx ? createdTx.items : liveCalc.computedItems}
+            subtotal={createdTx ? createdTx.subtotal : liveCalc.subtotal}
+            tax={createdTx ? createdTx.tax : liveCalc.tax}
+            discount={createdTx ? createdTx.discount : liveCalc.discount}
+            totalAmount={createdTx ? createdTx.total_amount : liveCalc.total}
+            upiId={vendorProfile?.upi_id}
+            savedTransactionId={createdTx?.id || null}
+          />
         </div>
 
         {createdTx && (
-          <div className="corporate-card p-5 space-y-3 border-[#00C2E8]">
+          <div className="corporate-card p-4 space-y-3 border-[#00C2E8]">
             <div className="flex items-center justify-between">
               <span className="text-sm font-bold text-[#091E53]">Saved #{createdTx.invoice_number}</span>
               <StatusBadge status={createdTx.status} />
             </div>
-            <p className="text-xs text-[#174EA6]">
-              {createdTx.type} &bull; {createdTx.vendor_or_customer_name} &bull;{" "}
-              {formatMoney(createdTx.total_amount, createdTx.currency)}
-            </p>
             {(createdTx.pdf_exists ||
               createdTx.status === "SUCCESS" ||
               (createdTx.status === "PENDING" && createdTx.type === "INCOME")) && (
@@ -585,40 +628,14 @@ export const ManualReceiptPage: React.FC<ManualReceiptPageProps> = ({
                   rel="noreferrer"
                   className="corporate-btn-secondary text-xs px-3"
                 >
-                  <ExternalLink className="h-4 w-4" /> View
+                  <ExternalLink className="h-4 w-4" /> Open Live View
                 </a>
-              </div>
-            )}
-
-            {createdTx.status === "PENDING" && createdTx.type === "INCOME" && (
-              <div className="rounded-xl border border-[#D5DFEA] bg-[#F5F8FC] p-3 text-center space-y-1.5">
-                {vendorProfile?.upi_id ? (
-                  <>
-                    <img
-                      src={api.getPublicQrUrl(createdTx.id)}
-                      alt={`UPI Scan-to-Pay QR for #${createdTx.invoice_number}`}
-                      className="h-28 w-28 mx-auto rounded-lg bg-white p-1 border border-[#D5DFEA]"
-                    />
-                    <div className="flex items-center justify-center gap-1 text-xs font-bold text-[#174EA6]">
-                      <QrCode className="h-3.5 w-3.5" />
-                      <span>Scan to Pay via UPI</span>
-                    </div>
-                    <div className="text-[11px] text-[#475569]">
-                      {formatMoney(createdTx.total_amount, createdTx.currency)} &bull; Invoice #
-                      {createdTx.invoice_number}
-                    </div>
-                  </>
-                ) : (
-                  <p className="text-xs text-[#475569]">
-                    Set your <strong>UPI ID</strong> in <strong>Vendor Profile</strong> to generate a Scan-to-Pay QR on pending bills.
-                  </p>
-                )}
               </div>
             )}
             {createdTx.email_log && (
               <div className="rounded-lg bg-[#F5F8FC] border border-[#D5DFEA] p-2.5 text-xs space-y-1">
                 <div className="font-semibold text-[#091E53]">
-                  SMTP: {createdTx.email_log.status}
+                  Email: {createdTx.email_log.status}
                 </div>
                 <div className="text-[#174EA6] break-all">{createdTx.email_log.smtp_response}</div>
               </div>
