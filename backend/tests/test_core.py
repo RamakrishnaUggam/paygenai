@@ -37,6 +37,10 @@ def client(tmp_path: Path):
 
 
 def test_health_endpoint(client: TestClient):
+    root_res = client.get("/")
+    assert root_res.status_code == 200
+    assert root_res.json()["status"] == "ok"
+
     res = client.get("/api/health")
     assert res.status_code == 200
     data = res.json()

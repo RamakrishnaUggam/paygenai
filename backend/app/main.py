@@ -43,6 +43,18 @@ app.include_router(emails.router)
 app.include_router(vendors.router)
 
 
+@app.get("/")
+def root_status():
+    return {
+        "status": "ok",
+        "app": "PayGen AI API",
+        "version": settings.VERSION,
+        "health": "/api/health",
+        "docs": "/docs",
+        "frontend_url": settings.FRONTEND_URL,
+    }
+
+
 @app.get("/api/health")
 def health_check():
     db_type = "sqlite" if settings.DATABASE_URL.startswith("sqlite") else "postgresql"
