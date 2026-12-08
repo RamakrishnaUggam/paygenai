@@ -118,14 +118,31 @@ def test_golden_rules_2_and_3_pdf_and_ledger_separation(client: TestClient):
     )
     assert pending_res.status_code == 201
     pending_tx = pending_res.json()
-    assert pending_tx["pdf_exists"] is False
+    assert pending_tx["pdf_exists"] is True
     assert pending_tx["total_amount"] == 220.0
-
-    blocked_pdf = client.post(f"/api/transactions/{pending_tx['id']}/generate-pdf")
-    assert blocked_pdf.status_code == 400
 
     blocked_email = client.post(f"/api/emails/send/{pending_tx['id']}")
     assert blocked_email.status_code == 400
+
+    cancelled_res = client.post(
+        "/api/transactions",
+        json={
+            "type": "INCOME",
+            "status": "CANCELLED",
+            "vendor_or_customer_name": "Cancelled Corp",
+            "currency": "INR",
+            "invoice_number": "INV-CANC-001",
+            "category": "Subscriptions",
+            "department": "Sales",
+            "items": [{"name": "Monthly Plan", "qty": 1, "unit_price": 200.0}],
+            "tax": 20.0,
+            "discount": 0.0,
+            "auto_send_email": False,
+        },
+    )
+    assert cancelled_res.status_code == 201
+    blocked_pdf = client.post(f"/api/transactions/{cancelled_res.json()['id']}/generate-pdf")
+    assert blocked_pdf.status_code == 400
 
     success_res = client.post(
         "/api/transactions",
@@ -639,58 +656,111 @@ def test_gemini_503_high_demand_fallback(monkeypatch):
 
 
 def test_public_receipt_and_qr_endpoints(client: TestClient):
+    import base64
+
+    # Invalid UPI ID rejected
+    bad_prof = client.put(
+        "/api/vendors/profile",
+        json={
+            "owner_uid": "default-vendor",
+            "shop_name": "PayGen Live Store",
+            "default_currency": "INR",
+            "upi_id": "invalid-upi-format",
+        },
+    )
+    assert bad_prof.status_code == 422
+
+    # Valid UPI ID and base64 PNG logo saved cleanly
+    tiny_png_b64 = base64.b64encode(_build_sample_invoice_png_bytes()).decode("ascii")
+    logo_data_url = f"data:image/png;base64,{tiny_png_b64}"
+    good_prof = client.post(
+        "/api/vendors/profile",
+        json={
+            "owner_uid": "default-vendor",
+            "shop_name": "PayGen Live Store",
+            "default_currency": "INR",
+            "upi_id": "samrat@okaxis",
+            "logo_data": logo_data_url,
+        },
+    )
+    assert good_prof.status_code == 200
+    assert good_prof.json()["upi_id"] == "samrat@okaxis"
+    assert good_prof.json()["logo_data"] == logo_data_url
+
+    # 1. PENDING INCOME bill gets dynamic UPI QR
     pend = client.post(
         "/api/transactions",
         json={
+            "owner_uid": "default-vendor",
             "type": "INCOME",
             "status": "PENDING",
             "vendor_or_customer_name": "Pending QR User",
+            "vendor_shop_name": "PayGen Live Store",
             "currency": "INR",
             "invoice_number": "INV-QR-PEND",
             "category": "Retail",
             "department": "POS",
-            "items": [{"name": "Test Item", "qty": 1, "unit_price": 100.0}],
+            "items": [{"name": "Test Item", "qty": 1, "unit_price": 499.0}],
             "tax": 0.0,
             "discount": 0.0,
             "auto_send_email": False,
         },
     ).json()
-    assert client.get(f"/api/transactions/public/{pend['id']}").status_code == 400
-    assert client.get(f"/api/transactions/public/{pend['id']}/qr").status_code == 400
+    pub_pend = client.get(f"/api/transactions/public/{pend['id']}")
+    assert pub_pend.status_code == 200
+    pend_data = pub_pend.json()
+    assert pend_data["has_upi_qr"] is True
+    assert "upi://pay?pa=samrat@okaxis" in pend_data["upi_uri"]
+    assert "am=499.00" in pend_data["upi_uri"]
+    assert "tn=Invoice-INV-QR-PEND" in pend_data["upi_uri"]
 
-    succ = client.post(
-        "/api/transactions",
-        json={
-            "type": "INCOME",
-            "status": "SUCCESS",
-            "vendor_or_customer_name": "Verified QR Buyer",
-            "vendor_shop_name": "PayGen Live Store",
-            "currency": "INR",
-            "invoice_number": "INV-QR-001",
-            "category": "Retail",
-            "department": "Online",
-            "items": [{"name": "AI Subscription", "qty": 1, "unit_price": 499.0}],
-            "tax": 0.0,
-            "discount": 0.0,
-            "auto_send_email": False,
-        },
-    ).json()
-
-    pub_res = client.get(f"/api/transactions/public/{succ['id']}")
-    assert pub_res.status_code == 200
-    pub_data = pub_res.json()
-    assert pub_data["transaction"]["id"] == succ["id"]
-    assert pub_data["receipt_url"].endswith(f"/receipt/{succ['id']}")
-
-    qr_res = client.get(f"/api/transactions/public/{succ['id']}/qr")
+    qr_res = client.get(f"/api/transactions/public/{pend['id']}/qr")
     assert qr_res.status_code == 200
     assert qr_res.headers["content-type"] == "image/png"
     assert qr_res.content.startswith(b"\x89PNG")
 
-    pdf_res = client.get(f"/api/transactions/{succ['id']}/pdf")
-    assert pdf_res.status_code == 200
-    assert pdf_res.content.startswith(b"%PDF-")
-    assert f"/receipt/{succ['id']}".encode("ascii") in pdf_res.content
+    pend_pdf = client.get(f"/api/transactions/{pend['id']}/pdf")
+    assert pend_pdf.status_code == 200
+    assert b"upi://pay?pa=samrat@okaxis" in pend_pdf.content
+
+    # 2. Marking PENDING -> SUCCESS removes UPI QR completely
+    paid_res = client.patch(
+        f"/api/transactions/{pend['id']}/status",
+        json={"status": "SUCCESS", "auto_send_email": False},
+    )
+    assert paid_res.status_code == 200
+    pub_paid = client.get(f"/api/transactions/public/{pend['id']}").json()
+    assert pub_paid["has_upi_qr"] is False
+    assert pub_paid["upi_uri"] is None
+    assert pub_paid["qr_url"] is None
+    assert client.get(f"/api/transactions/public/{pend['id']}/qr").status_code == 400
+
+    paid_pdf = client.get(f"/api/transactions/{pend['id']}/pdf")
+    assert paid_pdf.status_code == 200
+    assert b"upi://pay" not in paid_pdf.content
+
+    # 3. EXPENSE transactions never get QR codes
+    exp = client.post(
+        "/api/transactions",
+        json={
+            "owner_uid": "default-vendor",
+            "type": "EXPENSE",
+            "status": "SUCCESS",
+            "vendor_or_customer_name": "Office Rent",
+            "currency": "INR",
+            "invoice_number": "EXP-QR-001",
+            "category": "Rent",
+            "department": "Admin",
+            "items": [{"name": "Monthly Rent", "qty": 1, "unit_price": 15000.0}],
+            "tax": 0.0,
+            "discount": 0.0,
+            "auto_send_email": False,
+        },
+    ).json()
+    assert client.get(f"/api/transactions/public/{exp['id']}/qr").status_code == 400
+    exp_pdf = client.get(f"/api/transactions/{exp['id']}/pdf")
+    assert exp_pdf.status_code == 200
+    assert b"upi://pay" not in exp_pdf.content
 
 
 def test_email_brevo_https_and_smtp_ipv4_fallback_error(client: TestClient, monkeypatch):
@@ -793,3 +863,84 @@ def test_health_reports_brevo_provider_and_pdf_auto_regenerates(client: TestClie
     regen_res = client.get(f"/api/transactions/{tx['id']}/pdf")
     assert regen_res.status_code == 200
     assert regen_res.content.startswith(b"%PDF-")
+
+
+def test_saved_designs_and_prompt_designer_in_create_receipt(client: TestClient, monkeypatch):
+    class FakeSchoolInteractions:
+        def create(self, model, **_kwargs):
+            return SimpleNamespace(
+                output_text='{"layout_type":"classic_ledger","header_style":"banner_solid","table_style":"bordered_grid","font_style":"classic_serif","primary_color":"#B91C1C","secondary_color":"#15803D","accent_color":"#22C55E","surface_color":"#FFFFFF","border_color":"#BBF7D0","show_logo":true,"show_tax_breakdown":true,"show_discount_row":true,"show_department_badge":true,"show_payment_stamp":true,"show_notes_footer":true,"footer_note":"School Fee Verified","category_badge_label":"SCHOOL FEE RECEIPT","rationale":"Red and green school theme"}'
+            )
+
+    monkeypatch.setattr(
+        gemini_service,
+        "_get_client",
+        lambda: SimpleNamespace(interactions=FakeSchoolInteractions()),
+    )
+
+    rec_res = client.post(
+        "/api/designs/recommend",
+        json={
+            "category": "Education",
+            "prompt": "red and green colour receipt for school books, annual fee, and bus fee receipts",
+            "brand_name": "Samrat Public School",
+        },
+    )
+    assert rec_res.status_code == 200
+    theme_data = rec_res.json()
+    assert theme_data["primary_color"] == "#B91C1C"
+    assert theme_data["secondary_color"] == "#15803D"
+    assert theme_data["table_style"] == "bordered_grid"
+    assert theme_data["font_style"] == "classic_serif"
+
+    save_res = client.post(
+        "/api/designs/saved",
+        json={
+            "vendor_id": "vendor-school-1",
+            "name": "School Red & Green",
+            "prompt": "red and green colour receipt for school books",
+            "theme_config": theme_data,
+            "is_default": True,
+        },
+    )
+    assert save_res.status_code == 201
+    saved = save_res.json()
+
+    list_res = client.get("/api/designs/saved?vendor_id=vendor-school-1")
+    assert list_res.status_code == 200
+    assert len(list_res.json()) == 1
+
+    # Use saved_design_id when creating receipt
+    tx_res = client.post(
+        "/api/transactions",
+        json={
+            "owner_uid": "vendor-school-1",
+            "type": "INCOME",
+            "status": "SUCCESS",
+            "vendor_or_customer_name": "Aarav Kumar",
+            "vendor_shop_name": "Samrat Public School",
+            "currency": "INR",
+            "invoice_number": "SCH-001",
+            "category": "Education",
+            "department": "Academics",
+            "items": [
+                {"name": "School Books", "qty": 1, "unit_price": 1500.0},
+                {"name": "Annual Fee", "qty": 1, "unit_price": 8000.0},
+                {"name": "Bus Fee", "qty": 1, "unit_price": 2500.0},
+            ],
+            "tax": 0.0,
+            "discount": 0.0,
+            "auto_send_email": False,
+            "saved_design_id": saved["id"],
+        },
+    )
+    assert tx_res.status_code == 201
+    created_tx = tx_res.json()
+
+    attached_design = client.get(f"/api/designs/transaction/{created_tx['id']}").json()
+    assert attached_design["theme"]["primary_color"] == "#B91C1C"
+    assert attached_design["theme"]["category_badge_label"] == "SCHOOL FEE RECEIPT"
+
+    del_res = client.delete(f"/api/designs/saved/{saved['id']}")
+    assert del_res.status_code == 200
+    assert client.get("/api/designs/saved?vendor_id=vendor-school-1").json() == []

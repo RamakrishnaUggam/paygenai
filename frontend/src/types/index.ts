@@ -31,6 +31,8 @@ export interface VendorProfile {
   default_currency: CurrencyCode;
   business_email?: string | null;
   business_address?: string | null;
+  upi_id?: string | null;
+  logo_data?: string | null;
   updated_at: string;
 }
 
@@ -103,6 +105,8 @@ export interface Transaction {
 export interface ReceiptThemeConfig {
   layout_type: "corporate_modern" | "classic_ledger" | "minimal_compact" | "executive_split";
   header_style: "banner_solid" | "accent_stripe" | "minimal_bordered" | "split_badge";
+  table_style: "solid_header" | "striped_ledger" | "bordered_grid" | "minimal_clean";
+  font_style: "modern_sans" | "classic_serif" | "technical_mono";
   primary_color: string;
   secondary_color: string;
   accent_color: string;
@@ -132,7 +136,21 @@ export interface PublicReceiptResponse {
   transaction: Transaction;
   design?: ReceiptDesignOut | null;
   receipt_url: string;
-  qr_url: string;
+  qr_url?: string | null;
+  upi_uri?: string | null;
+  has_upi_qr: boolean;
+  upi_reminder?: string | null;
+  vendor_logo_data?: string | null;
+}
+
+export interface SavedDesign {
+  id: number;
+  vendor_id: string;
+  name: string;
+  prompt?: string | null;
+  theme_config: ReceiptThemeConfig;
+  is_default: boolean;
+  created_at: string;
 }
 
 export interface OcrExtractResponse {

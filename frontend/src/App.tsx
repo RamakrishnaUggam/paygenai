@@ -226,6 +226,7 @@ export const App: React.FC = () => {
       )}
       {activeTab === "designer" && (
         <ReceiptDesignerPage
+          ownerUid={ownerUid}
           transactions={transactions}
           vendorProfile={vendorProfile}
           onRefresh={loadAll}

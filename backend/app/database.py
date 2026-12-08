@@ -54,9 +54,30 @@ def _ensure_transaction_columns() -> None:
                 conn.execute(text(f"ALTER TABLE transactions ADD COLUMN {col_name} {col_def}"))
 
 
+def _ensure_vendor_profile_columns() -> None:
+    """Safely add upi_id and logo_data columns to existing vendor_profiles tables."""
+    inspector = inspect(engine)
+    if "vendor_profiles" not in inspector.get_table_names():
+        return
+    existing = {col["name"] for col in inspector.get_columns("vendor_profiles")}
+    migrations = {
+        "upi_id": "VARCHAR(120)",
+        "logo_data": "TEXT",
+    }
+    is_postgres = not settings.DATABASE_URL.startswith("sqlite")
+    with engine.begin() as conn:
+        for col_name, col_def in migrations.items():
+            if col_name not in existing:
+                if is_postgres:
+                    conn.execute(text(f"ALTER TABLE vendor_profiles ADD COLUMN IF NOT EXISTS {col_name} {col_def}"))
+                else:
+                    conn.execute(text(f"ALTER TABLE vendor_profiles ADD COLUMN {col_name} {col_def}"))
+
+
 def init_db() -> None:
     """Create all database tables and ensure forward-compatible columns exist."""
     from app import models  # noqa: F401
 
     Base.metadata.create_all(bind=engine)
     _ensure_transaction_columns()
+    _ensure_vendor_profile_columns()

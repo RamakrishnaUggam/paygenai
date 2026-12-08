@@ -9,37 +9,141 @@
   --color-accent: #00C2E8;
   --color-background: #F5F8FC;
   --color-surface: #FFFFFF;
+  --color-surface-elevated: #F5F8FC;
   --color-border: #D5DFEA;
+  --color-text: #091E53;
+  --color-text-muted: #475569;
+}
+
+:root.dark {
+  --color-primary: #38BDF8;
+  --color-secondary: #93C5FD;
+  --color-button: #2563EB;
+  --color-accent: #38BDF8;
+  --color-background: #071126;
+  --color-surface: #0D1B38;
+  --color-surface-elevated: #13264D;
+  --color-border: #1E3A6E;
+  --color-text: #F1F5F9;
+  --color-text-muted: #94A3B8;
 }
 
 @layer base {
   body {
-    background-color: #F5F8FC;
-    color: #091E53;
+    background-color: var(--color-background);
+    color: var(--color-text);
     font-family: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    transition: background-color 0.2s ease, color 0.2s ease;
   }
 
   input,
   select,
   textarea {
-    border-color: #D5DFEA;
+    border-color: var(--color-border);
   }
 }
 
 @layer components {
   .corporate-card {
-    @apply bg-[#FFFFFF] border border-[#D5DFEA] rounded-xl shadow-corporate;
+    background-color: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: 0.75rem;
+    box-shadow: 0 4px 18px rgba(9, 30, 83, 0.08);
+  }
+
+  :root.dark .corporate-card {
+    box-shadow: 0 8px 24px rgba(2, 8, 23, 0.45);
   }
 
   .corporate-input {
-    @apply w-full rounded-lg border border-[#D5DFEA] bg-[#FFFFFF] px-3 py-2 text-sm text-[#091E53] placeholder:text-[#174EA6]/45 focus:outline-none focus:ring-2 focus:ring-[#00C2E8]/40 focus:border-[#2476D2] transition;
+    width: 100%;
+    border-radius: 0.5rem;
+    border: 1px solid var(--color-border);
+    background-color: var(--color-surface);
+    padding: 0.5rem 0.75rem;
+    font-size: 0.875rem;
+    color: var(--color-text);
+    transition: all 0.15s ease;
+  }
+
+  .corporate-input::placeholder {
+    color: var(--color-text-muted);
+    opacity: 0.75;
+  }
+
+  .corporate-input:focus {
+    outline: none;
+    border-color: var(--color-button);
+    box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.28);
   }
 
   .corporate-btn-primary {
-    @apply inline-flex items-center justify-center gap-2 rounded-lg bg-[#2476D2] px-4 py-2 text-sm font-semibold text-[#FFFFFF] hover:bg-[#174EA6] focus:outline-none focus:ring-2 focus:ring-[#00C2E8] disabled:opacity-50 disabled:cursor-not-allowed transition;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    border-radius: 0.5rem;
+    background-color: var(--color-button);
+    padding: 0.5rem 1rem;
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: #FFFFFF;
+    transition: all 0.15s ease;
+  }
+
+  .corporate-btn-primary:hover:not(:disabled) {
+    background-color: #174EA6;
+  }
+
+  .corporate-btn-primary:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
   }
 
   .corporate-btn-secondary {
-    @apply inline-flex items-center justify-center gap-2 rounded-lg border border-[#D5DFEA] bg-[#FFFFFF] px-4 py-2 text-sm font-semibold text-[#091E53] hover:bg-[#F5F8FC] hover:border-[#2476D2] focus:outline-none focus:ring-2 focus:ring-[#00C2E8]/40 disabled:opacity-50 transition;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    border-radius: 0.5rem;
+    border: 1px solid var(--color-border);
+    background-color: var(--color-surface-elevated);
+    padding: 0.5rem 1rem;
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: var(--color-text);
+    transition: all 0.15s ease;
   }
+
+  .corporate-btn-secondary:hover:not(:disabled) {
+    border-color: var(--color-accent);
+  }
+
+  .corporate-btn-secondary:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+}
+
+/* Blue-shade dark mode surface harmonization (excluding receipt paper previews) */
+:root.dark .app-shell .bg-\[\#F5F8FC\]:not(.receipt-paper):not(.receipt-paper *) {
+  background-color: #13264D !important;
+}
+
+:root.dark .app-shell .bg-\[\#FFFFFF\]:not(.receipt-paper):not(.receipt-paper *),
+:root.dark .app-shell .bg-white:not(.receipt-paper):not(.receipt-paper *) {
+  background-color: #0D1B38 !important;
+}
+
+:root.dark .app-shell .border-\[\#D5DFEA\]:not(.receipt-paper):not(.receipt-paper *) {
+  border-color: #1E3A6E !important;
+}
+
+:root.dark .app-shell .text-\[\#091E53\]:not(.receipt-paper):not(.receipt-paper *) {
+  color: #F1F5F9 !important;
+}
+
+:root.dark .app-shell .text-\[\#174EA6\]:not(.receipt-paper):not(.receipt-paper *),
+:root.dark .app-shell .text-\[\#475569\]:not(.receipt-paper):not(.receipt-paper *) {
+  color: #94A3B8 !important;
 }

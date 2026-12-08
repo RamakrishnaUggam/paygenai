@@ -11,6 +11,7 @@ import {
   Store,
 } from "lucide-react";
 import type { VendorProfile } from "../types";
+import { ThemeToggle } from "./ThemeToggle";
 
 export type NavTab =
   | "dashboard"
@@ -68,10 +69,10 @@ export const Layout: React.FC<LayoutProps> = ({
   const navItems = BASE_NAV_ITEMS.filter((item) => !item.ownerOnly || isOwner);
 
   return (
-    <div className="min-h-screen flex flex-col md:flex-row bg-[#F5F8FC] text-[#091E53]">
-      {/* Primary Sidebar (#091E53) */}
-      <aside className="w-full md:w-64 shrink-0 bg-[#091E53] text-[#FFFFFF] flex flex-col border-b md:border-b-0 md:border-r border-[#D5DFEA]">
-        <div className="px-5 py-4 border-b border-[#174EA6]/60 space-y-2.5">
+    <div className="app-shell min-h-screen flex flex-col md:flex-row bg-[#F5F8FC] dark:bg-[#071126] text-[#091E53] dark:text-[#F1F5F9]">
+      {/* Primary Sidebar */}
+      <aside className="w-full md:w-64 shrink-0 bg-[#091E53] dark:bg-[#0D1B38] text-[#FFFFFF] flex flex-col border-b md:border-b-0 md:border-r border-[#D5DFEA] dark:border-[#1E3A6E]">
+        <div className="px-5 py-4 border-b border-[#174EA6]/60 dark:border-[#1E3A6E] space-y-2.5">
           <div className="rounded-xl bg-[#FFFFFF] px-3 py-2 shadow-sm flex items-center justify-center">
             <img
               src="/ai-samrat-logo.png"
@@ -84,7 +85,7 @@ export const Layout: React.FC<LayoutProps> = ({
               {vendorProfile?.shop_name || "PayGen AI"}
             </div>
             {vendorProfile?.gstin && (
-              <div className="text-[11px] font-medium text-[#00C2E8] truncate">
+              <div className="text-[11px] font-medium text-[#00C2E8] dark:text-[#38BDF8] truncate">
                 GSTIN: {vendorProfile.gstin}
               </div>
             )}
@@ -106,14 +107,16 @@ export const Layout: React.FC<LayoutProps> = ({
                 onClick={() => onSelectTab(item.id)}
                 className={`w-auto md:w-full whitespace-nowrap flex items-center justify-between gap-2.5 rounded-xl px-3 py-2.5 text-left transition shrink-0 ${
                   isActive
-                    ? "bg-[#174EA6] text-[#FFFFFF] border border-[#00C2E8]/60 shadow-sm"
-                    : "text-[#D5DFEA] hover:bg-[#174EA6]/50 hover:text-[#FFFFFF] border border-transparent"
+                    ? "bg-[#174EA6] dark:bg-[#13264D] text-[#FFFFFF] border border-[#00C2E8]/60 dark:border-[#38BDF8]/70 shadow-sm"
+                    : "text-[#D5DFEA] hover:bg-[#174EA6]/50 dark:hover:bg-[#13264D]/80 hover:text-[#FFFFFF] border border-transparent"
                 }`}
               >
                 <div className="flex items-center gap-2.5">
                   <span
                     className={`p-1.5 rounded-lg ${
-                      isActive ? "bg-[#00C2E8] text-[#091E53]" : "bg-[#174EA6]/60 text-[#00C2E8]"
+                      isActive
+                        ? "bg-[#00C2E8] dark:bg-[#38BDF8] text-[#091E53]"
+                        : "bg-[#174EA6]/60 dark:bg-[#1E3A6E] text-[#00C2E8] dark:text-[#38BDF8]"
                     }`}
                   >
                     {item.icon}
@@ -121,7 +124,7 @@ export const Layout: React.FC<LayoutProps> = ({
                   <span className="text-sm font-semibold">{item.label}</span>
                 </div>
                 {badge > 0 && (
-                  <span className="rounded-full bg-[#00C2E8] text-[#091E53] px-2 py-0.5 text-[11px] font-bold">
+                  <span className="rounded-full bg-[#00C2E8] dark:bg-[#38BDF8] text-[#091E53] px-2 py-0.5 text-[11px] font-bold">
                     {badge}
                   </span>
                 )}
@@ -131,25 +134,26 @@ export const Layout: React.FC<LayoutProps> = ({
         </nav>
       </aside>
 
-      {/* Main App Canvas (#F5F8FC) */}
+      {/* Main App Canvas */}
       <div className="flex-1 flex flex-col min-w-0">
-        <header className="bg-[#FFFFFF] border-b border-[#D5DFEA] px-6 py-4 flex items-center justify-between gap-4">
-          <h1 className="text-lg font-bold text-[#091E53]">
+        <header className="bg-[#FFFFFF] dark:bg-[#0D1B38] border-b border-[#D5DFEA] dark:border-[#1E3A6E] px-6 py-4 flex items-center justify-between gap-4">
+          <h1 className="text-lg font-bold text-[#091E53] dark:text-[#F1F5F9]">
             {navItems.find((n) => n.id === activeTab)?.label}
           </h1>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5 sm:gap-3">
+            <ThemeToggle />
             {isOwner && (
-              <span className="rounded-full bg-[#091E53] px-3 py-1 text-xs font-semibold text-[#00C2E8]">
+              <span className="rounded-full bg-[#091E53] dark:bg-[#13264D] border border-transparent dark:border-[#38BDF8]/40 px-3 py-1 text-xs font-semibold text-[#00C2E8] dark:text-[#38BDF8]">
                 OWNER
               </span>
             )}
             {isAuthenticated ? (
               <div className="flex items-center gap-3">
                 <div className="text-right leading-tight hidden sm:block">
-                  <div className="text-xs font-bold text-[#091E53]">
+                  <div className="text-xs font-bold text-[#091E53] dark:text-[#F1F5F9]">
                     {userName || "Vendor Account"}
                   </div>
-                  <div className="text-[11px] text-[#174EA6]">{userEmail}</div>
+                  <div className="text-[11px] text-[#174EA6] dark:text-[#94A3B8]">{userEmail}</div>
                 </div>
                 <button
                   onClick={() => onLogout()}
@@ -174,7 +178,7 @@ export const Layout: React.FC<LayoutProps> = ({
 
         <main className="flex-1 p-6 max-w-7xl w-full mx-auto">{children}</main>
 
-        <footer className="border-t border-[#D5DFEA] bg-[#FFFFFF] px-6 py-3 text-center text-xs text-[#174EA6]">
+        <footer className="border-t border-[#D5DFEA] dark:border-[#1E3A6E] bg-[#FFFFFF] dark:bg-[#0D1B38] px-6 py-3 text-center text-xs text-[#174EA6] dark:text-[#94A3B8]">
           &copy; {new Date().getFullYear()} AI Samrat Private Limited. All rights reserved.
         </footer>
       </div>

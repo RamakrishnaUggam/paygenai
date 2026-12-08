@@ -4,7 +4,9 @@ import {
   Calculator,
   CheckCircle2,
   Download,
+  ExternalLink,
   Plus,
+  QrCode,
   ShieldCheck,
   Trash2,
 } from "lucide-react";
@@ -14,6 +16,7 @@ import type {
   CurrencyCode,
   LineItemInput,
   MathValidationResult,
+  SavedDesign,
   Transaction,
   TransactionStatus,
   TransactionType,
@@ -53,8 +56,23 @@ export const ManualReceiptPage: React.FC<ManualReceiptPageProps> = ({
 
   const [mathCheck, setMathCheck] = useState<MathValidationResult | null>(null);
   const [createdTx, setCreatedTx] = useState<Transaction | null>(null);
+  const [savedDesigns, setSavedDesigns] = useState<SavedDesign[]>([]);
+  const [selectedDesignId, setSelectedDesignId] = useState<number | "">("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    api
+      .listSavedDesigns(ownerUid)
+      .then((list) => {
+        setSavedDesigns(list);
+        const def = list.find((d) => d.is_default);
+        if (def) setSelectedDesignId(def.id);
+      })
+      .catch(() => {
+        // ignore
+      });
+  }, [ownerUid]);
 
   useEffect(() => {
     if (vendorProfile) {
@@ -112,6 +130,7 @@ export const ManualReceiptPage: React.FC<ManualReceiptPageProps> = ({
         reported_total: reportedTotal.trim() ? Number(reportedTotal) : null,
         is_paid: status === "SUCCESS",
         auto_send_email: autoSendEmail,
+        saved_design_id: selectedDesignId === "" ? null : Number(selectedDesignId),
       });
       setCreatedTx(created);
       if (created.math_validation) setMathCheck(created.math_validation);
@@ -287,6 +306,78 @@ export const ManualReceiptPage: React.FC<ManualReceiptPageProps> = ({
               onChange={(e) => setDepartment(e.target.value)}
               className="corporate-input"
             />
+          </div>
+
+          <div className="sm:col-span-2 rounded-xl border border-[#D5DFEA] bg-[#F5F8FC] p-3.5 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <label className="text-xs font-semibold text-[#091E53]">
+                Receipt Design Template
+              </label>
+              {selectedDesignId !== "" && (
+                <div className="flex items-center gap-1">
+                  {(() => {
+                    const sd = savedDesigns.find((d) => d.id === selectedDesignId);
+                    if (!sd) return null;
+                    return (
+                      <>
+                        <span
+                          className="h-3.5 w-3.5 rounded-full border border-white/60"
+                          style={{ backgroundColor: sd.theme_config.primary_color }}
+                        />
+                        <span
+                          className="h-3.5 w-3.5 rounded-full border border-white/60"
+                          style={{ backgroundColor: sd.theme_config.secondary_color }}
+                        />
+                        <span
+                          className="h-3.5 w-3.5 rounded-full border border-white/60"
+                          style={{ backgroundColor: sd.theme_config.accent_color }}
+                        />
+                      </>
+                    );
+                  })()}
+                </div>
+              )}
+            </div>
+            <select
+              value={selectedDesignId}
+              onChange={(e) =>
+                setSelectedDesignId(e.target.value === "" ? "" : Number(e.target.value))
+              }
+              className="corporate-input text-xs"
+            >
+              <option value="">Default (PayGen Corporate Blue)</option>
+              {savedDesigns.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.name} ({d.theme_config.primary_color} / {d.theme_config.accent_color})
+                </option>
+              ))}
+            </select>
+            {savedDesigns.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {savedDesigns.map((d) => (
+                  <button
+                    key={d.id}
+                    type="button"
+                    onClick={() => setSelectedDesignId(d.id)}
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition ${
+                      selectedDesignId === d.id
+                        ? "border-[#2476D2] bg-[#2476D2]/10 text-[#091E53]"
+                        : "border-[#D5DFEA] bg-white text-[#475569]"
+                    }`}
+                  >
+                    <span
+                      className="h-2.5 w-2.5 rounded-full"
+                      style={{ backgroundColor: d.theme_config.primary_color }}
+                    />
+                    <span
+                      className="h-2.5 w-2.5 rounded-full"
+                      style={{ backgroundColor: d.theme_config.accent_color }}
+                    />
+                    <span>{d.name}</span>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         </div>
 
@@ -476,15 +567,53 @@ export const ManualReceiptPage: React.FC<ManualReceiptPageProps> = ({
               {createdTx.type} &bull; {createdTx.vendor_or_customer_name} &bull;{" "}
               {formatMoney(createdTx.total_amount, createdTx.currency)}
             </p>
-            {createdTx.pdf_exists && (
-              <a
-                href={api.getPdfUrl(createdTx.id)}
-                target="_blank"
-                rel="noreferrer"
-                className="corporate-btn-primary w-full"
-              >
-                <Download className="h-4 w-4" /> Download PDF
-              </a>
+            {(createdTx.pdf_exists ||
+              createdTx.status === "SUCCESS" ||
+              (createdTx.status === "PENDING" && createdTx.type === "INCOME")) && (
+              <div className="flex gap-2">
+                <a
+                  href={api.getPdfUrl(createdTx.id)}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="corporate-btn-primary flex-1 text-xs"
+                >
+                  <Download className="h-4 w-4" /> Download PDF
+                </a>
+                <a
+                  href={`/receipt/${createdTx.id}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="corporate-btn-secondary text-xs px-3"
+                >
+                  <ExternalLink className="h-4 w-4" /> View
+                </a>
+              </div>
+            )}
+
+            {createdTx.status === "PENDING" && createdTx.type === "INCOME" && (
+              <div className="rounded-xl border border-[#D5DFEA] bg-[#F5F8FC] p-3 text-center space-y-1.5">
+                {vendorProfile?.upi_id ? (
+                  <>
+                    <img
+                      src={api.getPublicQrUrl(createdTx.id)}
+                      alt={`UPI Scan-to-Pay QR for #${createdTx.invoice_number}`}
+                      className="h-28 w-28 mx-auto rounded-lg bg-white p-1 border border-[#D5DFEA]"
+                    />
+                    <div className="flex items-center justify-center gap-1 text-xs font-bold text-[#174EA6]">
+                      <QrCode className="h-3.5 w-3.5" />
+                      <span>Scan to Pay via UPI</span>
+                    </div>
+                    <div className="text-[11px] text-[#475569]">
+                      {formatMoney(createdTx.total_amount, createdTx.currency)} &bull; Invoice #
+                      {createdTx.invoice_number}
+                    </div>
+                  </>
+                ) : (
+                  <p className="text-xs text-[#475569]">
+                    Set your <strong>UPI ID</strong> in <strong>Vendor Profile</strong> to generate a Scan-to-Pay QR on pending bills.
+                  </p>
+                )}
+              </div>
             )}
             {createdTx.email_log && (
               <div className="rounded-lg bg-[#F5F8FC] border border-[#D5DFEA] p-2.5 text-xs space-y-1">

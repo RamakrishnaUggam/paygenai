@@ -156,28 +156,39 @@ def extract_receipt_with_gemini(
 
 
 def recommend_receipt_design_with_gemini(
-    category: str, purpose: str, brand_name: str = "PayGen Enterprise"
+    category: str = "General",
+    purpose: str = "",
+    brand_name: str = "PayGen Enterprise",
+    prompt: str | None = None,
 ) -> ReceiptThemeConfig:
     """
-    Ask Gemini AI for a category-aware receipt layout, theme colors, header style,
-    and section visibility JSON configuration, with 429 fallback and hex normalization.
+    Ask Gemini AI for a prompt-driven receipt layout, colors, table style, font style,
+    header style, and section visibility JSON configuration, with model failover.
     """
     client = _get_client()
 
-    prompt = (
+    style_request = (prompt or "").strip() or (purpose or "").strip() or f"{category} receipt"
+    prompt_text = (
         f"You are the PayGen AI Adaptive Receipt Designer.\n"
-        f"Design an enterprise-grade receipt configuration for:\n"
+        f"Design a distinctive, clean, high-contrast enterprise receipt configuration for:\n"
+        f"- User Style Prompt: {style_request}\n"
         f"- Category: {category}\n"
-        f"- Purpose: {purpose}\n"
+        f"- Purpose: {purpose or style_request}\n"
         f"- Brand Name: {brand_name}\n\n"
-        "Guidelines:\n"
-        "- All hex colors MUST start with '#' followed by 6 hex characters (e.g. '#091E53', '#174EA6', '#00C2E8', '#FFFFFF', '#D5DFEA').\n"
-        "- Base your design around the Corporate AI SAMRAT aesthetic: primary '#091E53', secondary '#174EA6', "
-        "accent '#00C2E8', surface '#FFFFFF', border '#D5DFEA', adapting accents subtly for the category while keeping crisp enterprise contrast.\n"
+        "Strict Rules:\n"
+        "- Carefully honor any colors, themes, domain vocabulary, and structure requested in 'User Style Prompt'. "
+        "For example, if the user asks for red and green for school books/fees, make primary_color a rich red, "
+        "secondary_color/accent_color clean green, and keep surface_color light/readable with matching border_color.\n"
+        "- If the user does not specify custom colors, default to the Corporate AI palette: "
+        "primary '#091E53', secondary '#174EA6', accent '#00C2E8', surface '#FFFFFF', border '#D5DFEA'.\n"
+        "- All hex colors MUST start with '#' followed by 6 hex characters.\n"
+        "- Ensure strong readability contrast between surface_color, primary_color, and accent_color.\n"
         "- Choose layout_type from: corporate_modern, classic_ledger, minimal_compact, executive_split.\n"
         "- Choose header_style from: banner_solid, accent_stripe, minimal_bordered, split_badge.\n"
-        "- Provide tailored category_badge_label (e.g., 'TUITION RECEIPT', 'CLINICAL INVOICE', 'SUBSCRIPTION RENEWAL', 'RETAIL TAX RECEIPT', 'ADVISORY STATEMENT').\n"
-        "- Provide a professional footer_note and brief rationale explaining why this layout fits the category."
+        "- Choose table_style from: solid_header, striped_ledger, bordered_grid, minimal_clean.\n"
+        "- Choose font_style from: modern_sans, classic_serif, technical_mono.\n"
+        "- Provide tailored category_badge_label matching the prompt (e.g., 'SCHOOL FEE RECEIPT', 'TUITION & BOOKS BILL', 'CLINICAL INVOICE').\n"
+        "- Provide a concise, domain-appropriate footer_note and brief rationale."
     )
 
     models_tried: list[str] = []
@@ -188,7 +199,7 @@ def recommend_receipt_design_with_gemini(
         try:
             interaction = client.interactions.create(
                 model=model_name,
-                input=prompt,
+                input=prompt_text,
                 response_format={
                     "type": "text",
                     "mime_type": "application/json",

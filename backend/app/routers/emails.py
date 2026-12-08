@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models import EmailLog, ReceiptDesign, Transaction
 from app.routers.transactions import serialize_email_log
+from app.routers.vendors import get_vendor_branding
 from app.schemas import EmailLogOut
 from app.services.email_service import send_receipt_email
 from app.services.pdf_engine import generate_receipt_pdf
@@ -69,7 +70,13 @@ def trigger_send_receipt_email(
             .order_by(ReceiptDesign.id.desc())
             .first()
         )
-        pdf_path = generate_receipt_pdf(tx, design=design)
+        _, vendor_upi_id, vendor_logo_data = get_vendor_branding(db, tx.owner_uid)
+        pdf_path = generate_receipt_pdf(
+            tx,
+            design=design,
+            vendor_upi_id=vendor_upi_id,
+            vendor_logo_data=vendor_logo_data,
+        )
         tx.pdf_path = str(pdf_path)
         db.commit()
         db.refresh(tx)

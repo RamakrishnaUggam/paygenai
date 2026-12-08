@@ -14,6 +14,7 @@ from app.config import settings
 from app.database import get_db
 from app.models import Transaction
 from app.routers.transactions import serialize_transaction
+from app.routers.vendors import get_vendor_branding
 from app.schemas import (
     CurrencyCode,
     LineItemInput,
@@ -176,7 +177,8 @@ def approve_and_save_expense(payload: OcrApproveRequest, db: Session = Depends(g
     db.refresh(tx)
 
     if tx.status == "SUCCESS":
-        pdf_path = generate_receipt_pdf(tx)
+        _, _, vendor_logo_data = get_vendor_branding(db, tx.owner_uid)
+        pdf_path = generate_receipt_pdf(tx, vendor_logo_data=vendor_logo_data)
         tx.pdf_path = str(pdf_path)
         db.commit()
         db.refresh(tx)

@@ -11,7 +11,8 @@ from fastapi.responses import FileResponse, Response
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models import EmailLog, ReceiptDesign, Transaction
+from app.models import EmailLog, ReceiptDesign, SavedDesign, Transaction
+from app.routers.vendors import get_vendor_branding
 from app.schemas import (
     EmailLogOut,
     LineItemComputed,
@@ -28,7 +29,12 @@ from app.schemas import (
 from app.services.email_service import send_receipt_email
 from app.services.math_validator import validate_and_compute_math
 from app.services.pdf_engine import generate_receipt_pdf
-from app.services.qr_service import generate_receipt_qr_png, get_public_receipt_url
+from app.services.qr_service import (
+    build_upi_payment_uri,
+    generate_receipt_qr_png,
+    get_public_receipt_url,
+    should_show_upi_qr,
+)
 
 router = APIRouter(prefix="/api/transactions", tags=["Transactions"])
 
@@ -169,7 +175,24 @@ def create_transaction(payload: TransactionCreateRequest, db: Session = Depends(
     db.refresh(tx)
 
     design: Optional[ReceiptDesign] = None
-    if payload.design_config is not None or payload.logo_url:
+    if payload.saved_design_id is not None:
+        saved = db.query(SavedDesign).filter(SavedDesign.id == payload.saved_design_id).first()
+        if not saved:
+            raise HTTPException(
+                status_code=404, detail=f"Saved design #{payload.saved_design_id} not found."
+            )
+        theme = ReceiptThemeConfig.model_validate_json(saved.theme_config or "{}")
+        design = ReceiptDesign(
+            transaction_id=tx.id,
+            category=tx.category,
+            theme_json=theme.model_dump_json(),
+            logo_url=payload.logo_url,
+            layout_type=theme.layout_type,
+        )
+        db.add(design)
+        db.commit()
+        db.refresh(design)
+    elif payload.design_config is not None or payload.logo_url:
         theme = payload.design_config
         design = ReceiptDesign(
             transaction_id=tx.id,
@@ -182,14 +205,21 @@ def create_transaction(payload: TransactionCreateRequest, db: Session = Depends(
         db.commit()
         db.refresh(design)
 
+    _, vendor_upi_id, vendor_logo_data = get_vendor_branding(db, tx.owner_uid)
+
     email_log: Optional[EmailLog] = None
-    if tx.status == "SUCCESS":
-        pdf_path = generate_receipt_pdf(tx, design=design)
+    if tx.status == "SUCCESS" or (tx.status == "PENDING" and tx.type == "INCOME"):
+        pdf_path = generate_receipt_pdf(
+            tx,
+            design=design,
+            vendor_upi_id=vendor_upi_id,
+            vendor_logo_data=vendor_logo_data,
+        )
         tx.pdf_path = str(pdf_path)
         db.commit()
         db.refresh(tx)
 
-        if tx.type == "INCOME" and tx.email and payload.auto_send_email:
+        if tx.status == "SUCCESS" and tx.type == "INCOME" and tx.email and payload.auto_send_email:
             email_log = send_receipt_email(db, tx)
 
     return serialize_transaction(tx, math_validation=math_res, latest_email_log=email_log)
@@ -200,10 +230,10 @@ def get_public_receipt(transaction_id: int, db: Session = Depends(get_db)):
     tx = db.query(Transaction).filter(Transaction.id == transaction_id).first()
     if not tx:
         raise HTTPException(status_code=404, detail=f"Receipt #{transaction_id} not found.")
-    if tx.status != "SUCCESS":
+    if tx.status != "SUCCESS" and not (tx.status == "PENDING" and tx.type == "INCOME"):
         raise HTTPException(
             status_code=400,
-            detail="Public receipt view is only available for verified SUCCESS transactions.",
+            detail="Public receipt view is only available for SUCCESS receipts or PENDING INCOME bills.",
         )
 
     design = (
@@ -227,11 +257,32 @@ def get_public_receipt(transaction_id: int, db: Session = Depends(get_db)):
             layout_type=design.layout_type,
         )
 
+    shop_name, vendor_upi_id, vendor_logo_data = get_vendor_branding(db, tx.owner_uid)
+    has_upi_qr = should_show_upi_qr(tx.type, tx.status, vendor_upi_id)
+    upi_uri: Optional[str] = None
+    qr_url: Optional[str] = None
+    upi_reminder: Optional[str] = None
+
+    if has_upi_qr and vendor_upi_id:
+        upi_uri = build_upi_payment_uri(
+            upi_id=vendor_upi_id,
+            business_name=(tx.vendor_shop_name or shop_name or "PayGen Enterprise"),
+            amount=float(tx.total_amount),
+            invoice_number=tx.invoice_number,
+        )
+        qr_url = f"/api/transactions/public/{tx.id}/qr"
+    elif tx.type == "INCOME" and tx.status == "PENDING":
+        upi_reminder = "Add your UPI ID in Vendor Profile to display a Scan-to-Pay UPI QR code."
+
     return PublicReceiptOut(
         transaction=serialize_transaction(tx),
         design=design_out,
         receipt_url=get_public_receipt_url(tx.id),
-        qr_url=f"/api/transactions/public/{tx.id}/qr",
+        qr_url=qr_url,
+        upi_uri=upi_uri,
+        has_upi_qr=has_upi_qr,
+        upi_reminder=upi_reminder,
+        vendor_logo_data=vendor_logo_data,
     )
 
 
@@ -240,12 +291,19 @@ def get_public_receipt_qr(transaction_id: int, db: Session = Depends(get_db)):
     tx = db.query(Transaction).filter(Transaction.id == transaction_id).first()
     if not tx:
         raise HTTPException(status_code=404, detail=f"Receipt #{transaction_id} not found.")
-    if tx.status != "SUCCESS":
+    shop_name, vendor_upi_id, _ = get_vendor_branding(db, tx.owner_uid)
+    if not should_show_upi_qr(tx.type, tx.status, vendor_upi_id) or not vendor_upi_id:
         raise HTTPException(
             status_code=400,
-            detail="QR codes are only available for verified SUCCESS receipts.",
+            detail="QR codes are only generated for PENDING INCOME bills with a configured Vendor UPI ID.",
         )
-    png_bytes = generate_receipt_qr_png(get_public_receipt_url(tx.id))
+    upi_uri = build_upi_payment_uri(
+        upi_id=vendor_upi_id,
+        business_name=(tx.vendor_shop_name or shop_name or "PayGen Enterprise"),
+        amount=float(tx.total_amount),
+        invoice_number=tx.invoice_number,
+    )
+    png_bytes = generate_receipt_qr_png(upi_uri)
     return Response(content=png_bytes, media_type="image/png")
 
 
@@ -282,19 +340,25 @@ def update_transaction_status(
     db.refresh(tx)
 
     email_log: Optional[EmailLog] = None
-    if tx.status == "SUCCESS":
+    if tx.status == "SUCCESS" or (tx.status == "PENDING" and tx.type == "INCOME"):
         design = (
             db.query(ReceiptDesign)
             .filter(ReceiptDesign.transaction_id == tx.id)
             .order_by(ReceiptDesign.id.desc())
             .first()
         )
-        pdf_path = generate_receipt_pdf(tx, design=design)
+        _, vendor_upi_id, vendor_logo_data = get_vendor_branding(db, tx.owner_uid)
+        pdf_path = generate_receipt_pdf(
+            tx,
+            design=design,
+            vendor_upi_id=vendor_upi_id,
+            vendor_logo_data=vendor_logo_data,
+        )
         tx.pdf_path = str(pdf_path)
         db.commit()
         db.refresh(tx)
 
-        if tx.type == "INCOME" and tx.email and payload.auto_send_email:
+        if tx.status == "SUCCESS" and tx.type == "INCOME" and tx.email and payload.auto_send_email:
             email_log = send_receipt_email(db, tx)
 
     return serialize_transaction(tx, latest_email_log=email_log)
@@ -320,12 +384,12 @@ def generate_pdf_for_transaction(transaction_id: int, db: Session = Depends(get_
     tx = db.query(Transaction).filter(Transaction.id == transaction_id).first()
     if not tx:
         raise HTTPException(status_code=404, detail=f"Transaction #{transaction_id} not found.")
-    if tx.status != "SUCCESS":
+    if tx.status != "SUCCESS" and not (tx.status == "PENDING" and tx.type == "INCOME"):
         raise HTTPException(
             status_code=400,
             detail=(
                 f"Transaction #{transaction_id} has status '{tx.status}'. "
-                "ReportLab PDFs can only be generated for verified 'SUCCESS' transactions."
+                "ReportLab PDFs are only generated for verified 'SUCCESS' transactions or pending 'INCOME' bills."
             ),
         )
 
@@ -335,7 +399,13 @@ def generate_pdf_for_transaction(transaction_id: int, db: Session = Depends(get_
         .order_by(ReceiptDesign.id.desc())
         .first()
     )
-    pdf_path = generate_receipt_pdf(tx, design=design)
+    _, vendor_upi_id, vendor_logo_data = get_vendor_branding(db, tx.owner_uid)
+    pdf_path = generate_receipt_pdf(
+        tx,
+        design=design,
+        vendor_upi_id=vendor_upi_id,
+        vendor_logo_data=vendor_logo_data,
+    )
     tx.pdf_path = str(pdf_path)
     db.commit()
     db.refresh(tx)
@@ -347,10 +417,10 @@ def download_transaction_pdf(transaction_id: int, db: Session = Depends(get_db))
     tx = db.query(Transaction).filter(Transaction.id == transaction_id).first()
     if not tx:
         raise HTTPException(status_code=404, detail=f"Transaction #{transaction_id} not found.")
-    if tx.status != "SUCCESS":
+    if tx.status != "SUCCESS" and not (tx.status == "PENDING" and tx.type == "INCOME"):
         raise HTTPException(
             status_code=400,
-            detail="PDF receipts are only available for verified SUCCESS transactions.",
+            detail="PDF receipts are only available for verified SUCCESS transactions or pending INCOME bills.",
         )
     if not tx.pdf_path or not Path(tx.pdf_path).exists():
         design = (
@@ -359,7 +429,13 @@ def download_transaction_pdf(transaction_id: int, db: Session = Depends(get_db))
             .order_by(ReceiptDesign.id.desc())
             .first()
         )
-        pdf_path = generate_receipt_pdf(tx, design=design)
+        _, vendor_upi_id, vendor_logo_data = get_vendor_branding(db, tx.owner_uid)
+        pdf_path = generate_receipt_pdf(
+            tx,
+            design=design,
+            vendor_upi_id=vendor_upi_id,
+            vendor_logo_data=vendor_logo_data,
+        )
         tx.pdf_path = str(pdf_path)
         db.commit()
         db.refresh(tx)

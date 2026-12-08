@@ -9,6 +9,7 @@ import type {
   OcrExtractResponse,
   PublicReceiptResponse,
   ReceiptThemeConfig,
+  SavedDesign,
   Transaction,
   TransactionStatus,
   TransactionType,
@@ -86,6 +87,8 @@ export const api = {
     default_currency: CurrencyCode;
     business_email?: string | null;
     business_address?: string | null;
+    upi_id?: string | null;
+    logo_data?: string | null;
   }) =>
     request<VendorProfile>("/api/vendors/profile", {
       method: "PUT",
@@ -139,6 +142,7 @@ export const api = {
     payment_date?: string | null;
     is_paid?: boolean;
     auto_send_email?: boolean;
+    saved_design_id?: number | null;
   }) =>
     request<Transaction>("/api/transactions", {
       method: "POST",
@@ -205,14 +209,36 @@ export const api = {
     }),
 
   recommendDesign: (payload: {
-    category: DesignCategory;
-    purpose: string;
+    category?: DesignCategory | string;
+    purpose?: string;
+    prompt?: string;
     brand_name?: string;
   }) =>
     request<ReceiptThemeConfig>("/api/designs/recommend", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
+    }),
+
+  listSavedDesigns: (vendorId = "default-vendor") =>
+    request<SavedDesign[]>(`/api/designs/saved?vendor_id=${encodeURIComponent(vendorId)}`),
+
+  createSavedDesign: (payload: {
+    vendor_id: string;
+    name: string;
+    prompt?: string | null;
+    theme_config: ReceiptThemeConfig;
+    is_default?: boolean;
+  }) =>
+    request<SavedDesign>("/api/designs/saved", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+
+  deleteSavedDesign: (designId: number) =>
+    request<{ deleted: boolean; id: number }>(`/api/designs/saved/${designId}`, {
+      method: "DELETE",
     }),
 
   uploadLogo: (file: File) => {

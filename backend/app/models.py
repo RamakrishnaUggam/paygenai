@@ -31,7 +31,7 @@ class User(Base):
 
 
 class VendorProfile(Base):
-    """Multi-vendor business profile storing shop name, GSTIN, and default currency."""
+    """Multi-vendor business profile storing shop name, GSTIN, currency, UPI ID, and logo."""
 
     __tablename__ = "vendor_profiles"
 
@@ -42,6 +42,8 @@ class VendorProfile(Base):
     default_currency: Mapped[str] = mapped_column(String(10), nullable=False, default="INR")
     business_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
     business_address: Mapped[str | None] = mapped_column(Text, nullable=True)
+    upi_id: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    logo_data: Mapped[str | None] = mapped_column(Text, nullable=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
 
 
@@ -98,6 +100,20 @@ class ReceiptDesign(Base):
     layout_type: Mapped[str] = mapped_column(String(80), nullable=False, default="corporate_modern")
 
     transaction: Mapped["Transaction"] = relationship("Transaction", back_populates="designs")
+
+
+class SavedDesign(Base):
+    """Stores reusable vendor receipt themes created with AI Designer."""
+
+    __tablename__ = "saved_designs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    vendor_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True, default="default-vendor")
+    name: Mapped[str] = mapped_column(String(150), nullable=False)
+    prompt: Mapped[str | None] = mapped_column(Text, nullable=True)
+    theme_config: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    is_default: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
 
 
 class EmailLog(Base):

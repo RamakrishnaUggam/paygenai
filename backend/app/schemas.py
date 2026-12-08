@@ -56,6 +56,8 @@ class VendorProfileUpsert(BaseModel):
     default_currency: CurrencyCode = "INR"
     business_email: Optional[str] = Field(default=None, max_length=255)
     business_address: Optional[str] = None
+    upi_id: Optional[str] = Field(default=None, max_length=120)
+    logo_data: Optional[str] = None
 
     @field_validator("gstin")
     @classmethod
@@ -64,6 +66,32 @@ class VendorProfileUpsert(BaseModel):
             return None
         cleaned = v.strip().upper()
         return cleaned if cleaned else None
+
+    @field_validator("upi_id")
+    @classmethod
+    def validate_upi_id(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        cleaned = v.strip()
+        if not cleaned:
+            return None
+        if not re.fullmatch(r"[A-Za-z0-9._-]{2,64}@[A-Za-z0-9.-]{2,64}", cleaned):
+            raise ValueError("Invalid UPI ID format. Use handle@bank (e.g., merchant@okaxis).")
+        return cleaned
+
+    @field_validator("logo_data")
+    @classmethod
+    def validate_logo_data(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        cleaned = v.strip()
+        if not cleaned:
+            return None
+        if not re.match(r"^data:image/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=\s]+$", cleaned):
+            raise ValueError("Logo must be a base64 PNG, JPG, or WEBP data URL.")
+        if len(cleaned) > 7_200_000:
+            raise ValueError("Logo file size must not exceed 5 MB.")
+        return cleaned
 
 
 class VendorProfileOut(BaseModel):
@@ -74,6 +102,8 @@ class VendorProfileOut(BaseModel):
     default_currency: CurrencyCode
     business_email: Optional[str] = None
     business_address: Optional[str] = None
+    upi_id: Optional[str] = None
+    logo_data: Optional[str] = None
     updated_at: datetime
 
     model_config = {"from_attributes": True}
@@ -126,6 +156,8 @@ class ReceiptThemeConfig(BaseModel):
 
     layout_type: Literal["corporate_modern", "classic_ledger", "minimal_compact", "executive_split"] = "corporate_modern"
     header_style: Literal["banner_solid", "accent_stripe", "minimal_bordered", "split_badge"] = "banner_solid"
+    table_style: Literal["solid_header", "striped_ledger", "bordered_grid", "minimal_clean"] = "solid_header"
+    font_style: Literal["modern_sans", "classic_serif", "technical_mono"] = "modern_sans"
     primary_color: str = Field(default="#091E53", pattern=r"^#[0-9A-Fa-f]{6}$")
     secondary_color: str = Field(default="#174EA6", pattern=r"^#[0-9A-Fa-f]{6}$")
     accent_color: str = Field(default="#00C2E8", pattern=r"^#[0-9A-Fa-f]{6}$")
@@ -186,6 +218,7 @@ class TransactionCreateRequest(BaseModel):
     is_paid: Optional[bool] = None
     auto_send_email: bool = True
     design_config: Optional[ReceiptThemeConfig] = None
+    saved_design_id: Optional[int] = None
     logo_url: Optional[str] = None
 
     @field_validator("email")
@@ -269,7 +302,29 @@ class PublicReceiptOut(BaseModel):
     transaction: TransactionOut
     design: Optional[ReceiptDesignOut] = None
     receipt_url: str
-    qr_url: str
+    qr_url: Optional[str] = None
+    upi_uri: Optional[str] = None
+    has_upi_qr: bool = False
+    upi_reminder: Optional[str] = None
+    vendor_logo_data: Optional[str] = None
+
+
+class SavedDesignCreateRequest(BaseModel):
+    vendor_id: str = Field(default="default-vendor", min_length=1, max_length=128)
+    name: str = Field(..., min_length=1, max_length=150)
+    prompt: Optional[str] = None
+    theme_config: ReceiptThemeConfig
+    is_default: bool = False
+
+
+class SavedDesignOut(BaseModel):
+    id: int
+    vendor_id: str
+    name: str
+    prompt: Optional[str] = None
+    theme_config: ReceiptThemeConfig
+    is_default: bool
+    created_at: datetime
 
 
 class GeminiOcrLineItem(BaseModel):
@@ -339,8 +394,9 @@ class OcrApproveRequest(BaseModel):
 
 
 class DesignRecommendRequest(BaseModel):
-    category: DesignCategory
-    purpose: str = Field(..., min_length=2, max_length=500)
+    category: str = Field(default="General", min_length=1, max_length=100)
+    purpose: str = Field(default="", max_length=1000)
+    prompt: Optional[str] = Field(default=None, max_length=1000)
     brand_name: Optional[str] = "PayGen Enterprise"
 
 
