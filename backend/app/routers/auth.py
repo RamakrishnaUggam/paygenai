@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.database import get_db
-from app.models import User
+from app.models import User, VendorProfile
 from app.schemas import UserOut, UserSyncRequest
 
 router = APIRouter(prefix="/api/auth", tags=["Auth & Vendor Approval"])
@@ -79,6 +79,26 @@ def sync_firebase_user(payload: UserSyncRequest, db: Session = Depends(get_db)):
 
     db.commit()
     db.refresh(user)
+
+    # Ensure every newly registered/synced user starts with their own isolated clean VendorProfile
+    existing_profile = (
+        db.query(VendorProfile).filter(VendorProfile.owner_uid == user.firebase_uid).first()
+    )
+    if not existing_profile:
+        clean_profile = VendorProfile(
+            owner_uid=user.firebase_uid,
+            shop_name=(user.display_name or "PayGen Enterprise").strip() or "PayGen Enterprise",
+            gstin=None,
+            default_currency="INR",
+            business_email=norm_email,
+            business_address=None,
+            upi_id=None,
+            logo_data=None,
+            updated_at=now,
+        )
+        db.add(clean_profile)
+        db.commit()
+
     return user
 
 

@@ -275,7 +275,10 @@ export const api = {
       ownerUid ? `/api/analytics/overview?owner_uid=${encodeURIComponent(ownerUid)}` : "/api/analytics/overview"
     ),
 
-  listEmailLogs: () => request<EmailLog[]>("/api/emails/logs"),
+  listEmailLogs: (ownerUid?: string) =>
+    request<EmailLog[]>(
+      ownerUid ? `/api/emails/logs?owner_uid=${encodeURIComponent(ownerUid)}` : "/api/emails/logs"
+    ),
 
   resendReceiptEmail: (transactionId: number, recipientEmail?: string) =>
     request<EmailLog>(`/api/emails/send/${transactionId}`, {

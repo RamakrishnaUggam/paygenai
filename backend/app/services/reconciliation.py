@@ -3,20 +3,26 @@ from __future__ import annotations
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Optional
 from sqlalchemy.orm import Session
 
 from app.models import Transaction
 from app.schemas import ReconciliationAlert
 
 
-def run_reconciliation_checks(db: Session) -> list[ReconciliationAlert]:
+def run_reconciliation_checks(
+    db: Session, owner_uid: Optional[str] = None
+) -> list[ReconciliationAlert]:
     """
     Phase 4 Reconciliation Alerts Engine:
     1. SUCCESS payments missing a generated PDF receipt.
     2. Duplicate invoice numbers.
     3. Unpaid/overdue expense bills.
     """
-    transactions = db.query(Transaction).order_by(Transaction.created_at.desc()).all()
+    query = db.query(Transaction)
+    if owner_uid:
+        query = query.filter(Transaction.owner_uid == owner_uid)
+    transactions = query.order_by(Transaction.created_at.desc()).all()
     alerts: list[ReconciliationAlert] = []
 
     # 1. SUCCESS payments missing a PDF on disk

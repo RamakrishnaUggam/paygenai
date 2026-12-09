@@ -67,6 +67,10 @@ export const App: React.FC = () => {
       syncCurrentUser();
     } else {
       setAppUser(null);
+      setVendorProfile(null);
+      setTransactions([]);
+      setAnalytics(null);
+      setEmailLogs([]);
       setPendingVendors([]);
     }
   }, [user, syncCurrentUser]);
@@ -90,9 +94,9 @@ export const App: React.FC = () => {
         Promise<AppUser[]>
       ] = [
         api.getVendorProfile(ownerUid),
-        api.listTransactions(),
-        api.getAnalyticsOverview(),
-        api.listEmailLogs(),
+        api.listTransactions({ owner_uid: ownerUid }),
+        api.getAnalyticsOverview(ownerUid),
+        api.listEmailLogs(ownerUid),
         isOwner && user ? api.listVendorsForOwner(user.uid) : Promise.resolve([]),
       ];
       const [profile, txs, ov, logs, vendorsList] = await Promise.all(requests);
@@ -196,6 +200,11 @@ export const App: React.FC = () => {
       onLogout={async () => {
         await logout();
         setAppUser(null);
+        setVendorProfile(null);
+        setTransactions([]);
+        setAnalytics(null);
+        setEmailLogs([]);
+        setPendingVendors([]);
         setLocalBypass(false);
       }}
       onOpenAuth={() => setShowAuthModal(true)}

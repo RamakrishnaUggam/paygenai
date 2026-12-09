@@ -12,14 +12,11 @@ router = APIRouter(prefix="/api/vendors", tags=["Vendor Profiles"])
 
 
 def get_vendor_branding(db: Session, owner_uid: str | None) -> tuple[str | None, str | None, str | None]:
-    """Return `(shop_name, upi_id, logo_data)` for the vendor, falling back to default-vendor."""
-    candidates = [owner_uid] if owner_uid else []
-    if "default-vendor" not in candidates:
-        candidates.append("default-vendor")
-    for uid in candidates:
-        prof = db.query(VendorProfile).filter(VendorProfile.owner_uid == uid).first()
-        if prof:
-            return prof.shop_name, prof.upi_id, prof.logo_data
+    """Return `(shop_name, upi_id, logo_data)` strictly for the specified vendor (or default-vendor when omitted)."""
+    target_uid = (owner_uid or "").strip() or "default-vendor"
+    prof = db.query(VendorProfile).filter(VendorProfile.owner_uid == target_uid).first()
+    if prof:
+        return prof.shop_name, prof.upi_id, prof.logo_data
     return None, None, None
 
 

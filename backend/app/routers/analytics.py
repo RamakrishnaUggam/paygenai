@@ -101,7 +101,7 @@ def get_analytics_overview(
         for dept, amount in sorted(dept_totals.items(), key=lambda x: x[1], reverse=True)
     ]
 
-    alerts = run_reconciliation_checks(db)
+    alerts = run_reconciliation_checks(db, owner_uid=owner_uid)
 
     return AnalyticsOverview(
         total_revenue=round(total_revenue, 2),

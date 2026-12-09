@@ -140,7 +140,7 @@ def list_saved_designs(
 ):
     rows = (
         db.query(SavedDesign)
-        .filter(SavedDesign.vendor_id.in_([vendor_id, "default-vendor"]))
+        .filter(SavedDesign.vendor_id == vendor_id)
         .order_by(SavedDesign.is_default.desc(), SavedDesign.created_at.desc(), SavedDesign.id.desc())
         .all()
     )

@@ -948,3 +948,58 @@ def test_saved_designs_and_prompt_designer_in_create_receipt(client: TestClient,
     del_res = client.delete(f"/api/designs/saved/{saved['id']}")
     assert del_res.status_code == 200
     assert client.get("/api/designs/saved?vendor_id=vendor-school-1").json() == []
+
+
+def test_new_user_starts_with_zero_data_isolation(client: TestClient):
+    # Populate data for an existing user first
+    client.post(
+        "/api/transactions",
+        json={
+            "owner_uid": "existing-uid-1",
+            "type": "INCOME",
+            "status": "SUCCESS",
+            "vendor_or_customer_name": "Existing Client",
+            "currency": "INR",
+            "invoice_number": "EXIST-001",
+            "category": "Retail",
+            "department": "Sales",
+            "items": [{"name": "Legacy Item", "qty": 1, "unit_price": 5000.0}],
+            "tax": 0.0,
+            "discount": 0.0,
+            "auto_send_email": False,
+        },
+    )
+
+    # Register a brand new Firebase user
+    sync_res = client.post(
+        "/api/auth/sync",
+        json={
+            "firebase_uid": "fresh-new-user-999",
+            "email": "freshuser@example.com",
+            "display_name": "Fresh Store",
+        },
+    )
+    assert sync_res.status_code == 200
+
+    # Verify new user gets their own clean VendorProfile & zero transactions, analytics, emails, and saved designs
+    prof = client.get("/api/vendors/profile?owner_uid=fresh-new-user-999").json()
+    assert prof["owner_uid"] == "fresh-new-user-999"
+    assert prof["shop_name"] == "Fresh Store"
+    assert prof["upi_id"] is None
+    assert prof["logo_data"] is None
+
+    txs = client.get("/api/transactions?owner_uid=fresh-new-user-999").json()
+    assert txs == []
+
+    ov = client.get("/api/analytics/overview?owner_uid=fresh-new-user-999").json()
+    assert ov["total_revenue"] == 0.0
+    assert ov["total_expenses"] == 0.0
+    assert ov["net_cash"] == 0.0
+    assert ov["pending_unpaid_count"] == 0
+    assert ov["reconciliation_alerts"] == []
+
+    logs = client.get("/api/emails/logs?owner_uid=fresh-new-user-999").json()
+    assert logs == []
+
+    saved_designs = client.get("/api/designs/saved?vendor_id=fresh-new-user-999").json()
+    assert saved_designs == []
