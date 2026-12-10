@@ -6,8 +6,27 @@ from pathlib import Path
 from typing import Optional
 from sqlalchemy.orm import Session
 
-from app.models import Transaction
+from app.models import ReceiptDesign, Transaction
+from app.routers.vendors import get_vendor_branding
 from app.schemas import ReconciliationAlert
+from app.services.pdf_engine import generate_receipt_pdf
+
+
+def _fmt_amount(amount: float, currency: str | None) -> str:
+    code = (currency or "INR").upper()
+    symbols = {
+        "INR": "₹",
+        "USD": "$",
+        "EUR": "€",
+        "GBP": "£",
+        "AED": "AED ",
+        "SGD": "S$",
+        "JPY": "¥",
+        "CAD": "C$",
+        "AUD": "A$",
+    }
+    prefix = symbols.get(code, f"{code} ")
+    return f"{prefix}{amount:,.2f}"
 
 
 def run_reconciliation_checks(
@@ -15,7 +34,8 @@ def run_reconciliation_checks(
 ) -> list[ReconciliationAlert]:
     """
     Phase 4 Reconciliation Alerts Engine:
-    1. SUCCESS payments missing a generated PDF receipt.
+    1. Auto-regenerates missing ReportLab PDFs for SUCCESS transactions (handles ephemeral container restarts)
+       and raises MISSING_PDF only if regeneration fails.
     2. Duplicate invoice numbers.
     3. Unpaid/overdue expense bills.
     """
@@ -24,26 +44,47 @@ def run_reconciliation_checks(
         query = query.filter(Transaction.owner_uid == owner_uid)
     transactions = query.order_by(Transaction.created_at.desc()).all()
     alerts: list[ReconciliationAlert] = []
+    healed_any = False
 
-    # 1. SUCCESS payments missing a PDF on disk
+    # 1. Auto-heal missing PDFs for SUCCESS payments (e.g. after ephemeral Render restarts)
     for tx in transactions:
         if tx.status == "SUCCESS":
             has_valid_pdf = bool(tx.pdf_path and Path(tx.pdf_path).exists())
             if not has_valid_pdf:
-                alerts.append(
-                    ReconciliationAlert(
-                        id=f"missing-pdf-{tx.id}",
-                        severity="high",
-                        alert_type="MISSING_PDF",
-                        title=f"Missing PDF for Verified Receipt #{tx.invoice_number}",
-                        description=(
-                            f"{tx.type} transaction #{tx.id} ({tx.vendor_or_customer_name}) has status SUCCESS "
-                            f"for ${float(tx.total_amount):,.2f}, but no ReportLab PDF exists on disk."
-                        ),
-                        transaction_ids=[tx.id],
-                        invoice_number=tx.invoice_number,
+                try:
+                    design = (
+                        db.query(ReceiptDesign)
+                        .filter(ReceiptDesign.transaction_id == tx.id)
+                        .order_by(ReceiptDesign.id.desc())
+                        .first()
                     )
-                )
+                    _, vendor_upi_id, vendor_logo_data = get_vendor_branding(db, tx.owner_uid)
+                    pdf_path = generate_receipt_pdf(
+                        tx,
+                        design=design,
+                        vendor_upi_id=vendor_upi_id,
+                        vendor_logo_data=vendor_logo_data,
+                    )
+                    tx.pdf_path = str(pdf_path)
+                    healed_any = True
+                except Exception:
+                    alerts.append(
+                        ReconciliationAlert(
+                            id=f"missing-pdf-{tx.id}",
+                            severity="high",
+                            alert_type="MISSING_PDF",
+                            title=f"Missing PDF for Verified Receipt #{tx.invoice_number}",
+                            description=(
+                                f"{tx.type} transaction #{tx.id} ({tx.vendor_or_customer_name}) has status SUCCESS "
+                                f"for {_fmt_amount(float(tx.total_amount), tx.currency)}, but no ReportLab PDF exists on disk."
+                            ),
+                            transaction_ids=[tx.id],
+                            invoice_number=tx.invoice_number,
+                        )
+                    )
+
+    if healed_any:
+        db.commit()
 
     # 2. Duplicate invoice numbers (excluding cancelled)
     by_invoice: dict[str, list[Transaction]] = defaultdict(list)
@@ -90,7 +131,7 @@ def run_reconciliation_checks(
                         f"{'Overdue' if is_overdue else 'Unpaid'} Expense Bill #{tx.invoice_number}"
                     ),
                     description=(
-                        f"Bill from {tx.vendor_or_customer_name} (${float(tx.total_amount):,.2f}, "
+                        f"Bill from {tx.vendor_or_customer_name} ({_fmt_amount(float(tx.total_amount), tx.currency)}, "
                         f"Dept: {tx.department}) is marked unpaid since {pay_dt.strftime('%Y-%m-%d')}."
                     ),
                     transaction_ids=[tx.id],

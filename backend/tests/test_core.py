@@ -864,6 +864,13 @@ def test_health_reports_brevo_provider_and_pdf_auto_regenerates(client: TestClie
     pdf_file.unlink()
     assert not pdf_file.exists()
 
+    # Analytics / reconciliation automatically heals missing PDFs after ephemeral disk clears
+    ov = client.get("/api/analytics/overview").json()
+    missing_alerts = [a for a in ov["reconciliation_alerts"] if a["alert_type"] == "MISSING_PDF"]
+    assert missing_alerts == []
+    assert pdf_file.exists()
+
+    pdf_file.unlink()
     regen_res = client.get(f"/api/transactions/{tx['id']}/pdf")
     assert regen_res.status_code == 200
     assert regen_res.content.startswith(b"%PDF-")
