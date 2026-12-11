@@ -14,6 +14,7 @@ import type {
   TransactionStatus,
   TransactionType,
   VendorProduct,
+  VendorProductImportResult,
   VendorProfile,
 } from "../types";
 
@@ -116,6 +117,33 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     }),
+
+  updateVendorProduct: (
+    productId: number,
+    payload: { barcode?: string; name?: string; unit_price?: number }
+  ) =>
+    request<VendorProduct>(`/api/vendors/products/${productId}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+
+  deleteVendorProduct: (productId: number) =>
+    request<{ deleted: boolean; id: number }>(`/api/vendors/products/${productId}`, {
+      method: "DELETE",
+    }),
+
+  importVendorProducts: (ownerUid: string, file: File) => {
+    const form = new FormData();
+    form.append("owner_uid", ownerUid);
+    form.append("file", file);
+    return request<VendorProductImportResult>("/api/vendors/products/import", {
+      method: "POST",
+      body: form,
+    });
+  },
+
+  getProductsTemplateUrl: () => apiUrl("/api/vendors/products/template.csv"),
 
   listTransactions: (params?: {
     type?: TransactionType;

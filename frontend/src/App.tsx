@@ -23,6 +23,9 @@ const EmailLogsPage = lazy(() =>
 const VendorProfilePage = lazy(() =>
   import("./pages/VendorProfilePage").then((m) => ({ default: m.VendorProfilePage }))
 );
+const ProductsCatalogPage = lazy(() =>
+  import("./pages/ProductsCatalogPage").then((m) => ({ default: m.ProductsCatalogPage }))
+);
 const OwnerApprovalsPage = lazy(() =>
   import("./pages/OwnerApprovalsPage").then((m) => ({ default: m.OwnerApprovalsPage }))
 );
@@ -281,8 +284,12 @@ export const App: React.FC = () => {
             ownerUid={ownerUid}
             vendorProfile={vendorProfile}
             preselectedDesignId={preselectedDesignId}
+            onOpenCatalog={() => setActiveTab("catalog")}
             onCreated={loadAll}
           />
+        )}
+        {activeTab === "catalog" && (
+          <ProductsCatalogPage ownerUid={ownerUid} currency={defaultCurrency} />
         )}
         {activeTab === "ocr" && (
           <SmartOcrPage

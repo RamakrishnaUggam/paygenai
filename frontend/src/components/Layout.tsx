@@ -1,6 +1,7 @@
 import React from "react";
 import {
   BarChart3,
+  Barcode,
   FilePlus2,
   LogIn,
   LogOut,
@@ -16,6 +17,7 @@ import { ThemeToggle } from "./ThemeToggle";
 export type NavTab =
   | "dashboard"
   | "create"
+  | "catalog"
   | "ocr"
   | "designer"
   | "emails"
@@ -40,6 +42,7 @@ interface LayoutProps {
 const BASE_NAV_ITEMS: { id: NavTab; label: string; icon: React.ReactNode; ownerOnly?: boolean }[] = [
   { id: "dashboard", label: "Dashboard", icon: <BarChart3 className="h-4 w-4" /> },
   { id: "create", label: "Create Receipt", icon: <FilePlus2 className="h-4 w-4" /> },
+  { id: "catalog", label: "Barcode Catalog", icon: <Barcode className="h-4 w-4" /> },
   { id: "ocr", label: "Smart Receipt Scanner", icon: <ScanLine className="h-4 w-4" /> },
   { id: "designer", label: "AI Receipt Designer", icon: <Palette className="h-4 w-4" /> },
   { id: "emails", label: "Emails", icon: <MailCheck className="h-4 w-4" /> },

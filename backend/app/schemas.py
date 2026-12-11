@@ -127,6 +127,20 @@ class VendorProductOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class VendorProductUpdate(BaseModel):
+    barcode: Optional[str] = Field(default=None, min_length=1, max_length=128)
+    name: Optional[str] = Field(default=None, min_length=1, max_length=255)
+    unit_price: Optional[float] = Field(default=None, ge=0)
+
+
+class VendorProductImportResult(BaseModel):
+    created: int
+    updated: int
+    skipped: int
+    errors: list[str] = Field(default_factory=list)
+    products: list[VendorProductOut] = Field(default_factory=list)
+
+
 class LineItemInput(BaseModel):
     """Single line item on a receipt or bill."""
 

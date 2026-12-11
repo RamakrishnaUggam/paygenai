@@ -1036,3 +1036,76 @@ def test_vendor_product_barcode_catalog(client: TestClient):
     listed = client.get("/api/vendors/products?owner_uid=barcode-vendor")
     assert listed.status_code == 200
     assert len(listed.json()) == 1
+
+
+def test_vendor_products_bulk_csv_excel_import_and_price_edit(client: TestClient):
+    import io
+    from openpyxl import Workbook
+
+    tpl = client.get("/api/vendors/products/template.csv")
+    assert tpl.status_code == 200
+    assert "barcode,name,unit_price" in tpl.text
+
+    # 1. Bulk CSV import
+    csv_bytes = (
+        "barcode,item_name,price\n"
+        "8901111111111,LED Bulb 9W,₹120.00\n"
+        "8902222222222,USB-C Cable,299.50\n"
+    ).encode("utf-8")
+    csv_res = client.post(
+        "/api/vendors/products/import",
+        data={"owner_uid": "bulk-vendor"},
+        files={"file": ("catalog.csv", csv_bytes, "text/csv")},
+    )
+    assert csv_res.status_code == 200
+    csv_data = csv_res.json()
+    assert csv_data["created"] == 2
+    assert csv_data["updated"] == 0
+    assert csv_data["skipped"] == 0
+
+    # 2. Bulk Excel (.xlsx) import updates existing barcode & inserts new item
+    wb = Workbook()
+    ws = wb.active
+    ws.append(["SKU", "Product Name", "MRP"])
+    ws.append(["8901111111111", "LED Bulb 9W (Pack)", 135.0])  # update existing
+    ws.append(["8903333333333", "Bluetooth Mouse", 699.0])      # insert new
+    xlsx_buf = io.BytesIO()
+    wb.save(xlsx_buf)
+
+    xlsx_res = client.post(
+        "/api/vendors/products/import",
+        data={"owner_uid": "bulk-vendor"},
+        files={
+            "file": (
+                "catalog.xlsx",
+                xlsx_buf.getvalue(),
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+        },
+    )
+    assert xlsx_res.status_code == 200
+    xlsx_data = xlsx_res.json()
+    assert xlsx_data["created"] == 1
+    assert xlsx_data["updated"] == 1
+
+    # 3. Inline catalog price edit
+    items = client.get("/api/vendors/products?owner_uid=bulk-vendor").json()
+    assert len(items) == 3
+    mouse = next(p for p in items if p["barcode"] == "8903333333333")
+    edit_res = client.put(
+        f"/api/vendors/products/{mouse['id']}",
+        json={"unit_price": 749.0},
+    )
+    assert edit_res.status_code == 200
+    assert edit_res.json()["unit_price"] == 749.0
+
+    # Lookup reflects new edited price
+    looked = client.get(
+        "/api/vendors/products/lookup?owner_uid=bulk-vendor&barcode=8903333333333"
+    ).json()
+    assert looked["unit_price"] == 749.0
+
+    # Delete item
+    del_res = client.delete(f"/api/vendors/products/{mouse['id']}")
+    assert del_res.status_code == 200
+    assert len(client.get("/api/vendors/products?owner_uid=bulk-vendor").json()) == 2

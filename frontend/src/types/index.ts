@@ -45,6 +45,14 @@ export interface VendorProduct {
   updated_at: string;
 }
 
+export interface VendorProductImportResult {
+  created: number;
+  updated: number;
+  skipped: number;
+  errors: string[];
+  products: VendorProduct[];
+}
+
 export interface LineItemInput {
   name: string;
   qty: number;

@@ -18,6 +18,7 @@ interface BarcodeScannerModalProps {
   ownerUid: string;
   currency: CurrencyCode;
   onAddItem: (item: { name: string; unit_price: number; barcode?: string }) => void;
+  onOpenCatalog?: () => void;
   onClose: () => void;
 }
 
@@ -49,6 +50,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
   ownerUid,
   currency,
   onAddItem,
+  onOpenCatalog,
   onClose,
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -426,11 +428,26 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
         </div>
 
         {/* Saved Barcode Quick-Tap Catalog */}
-        {catalog.length > 0 && (
-          <div className="space-y-2 pt-2 border-t border-[#D5DFEA]">
-            <div className="text-xs font-bold uppercase text-[#174EA6]">
+        <div className="space-y-2 pt-2 border-t border-[#D5DFEA]">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-bold uppercase text-[#174EA6]">
               Saved Barcode Catalog ({catalog.length})
-            </div>
+            </span>
+            {onOpenCatalog && (
+              <button
+                type="button"
+                onClick={() => {
+                  stopCamera();
+                  onClose();
+                  onOpenCatalog();
+                }}
+                className="text-xs font-semibold text-[#2476D2] hover:underline"
+              >
+                Bulk CSV/Excel Import & Edit Prices &rarr;
+              </button>
+            )}
+          </div>
+          {catalog.length > 0 && (
             <div className="flex flex-wrap gap-2 max-h-32 overflow-y-auto">
               {catalog.map((prod) => (
                 <button
@@ -457,8 +474,8 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
                 </button>
               ))}
             </div>
-          </div>
-        )}
+          )}
+        </div>
       </div>
     </div>
   );

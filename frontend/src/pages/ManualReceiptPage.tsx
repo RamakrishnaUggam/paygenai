@@ -31,6 +31,7 @@ interface ManualReceiptPageProps {
   ownerUid: string;
   vendorProfile: VendorProfile | null;
   preselectedDesignId?: number | null;
+  onOpenCatalog?: () => void;
   onCreated: () => Promise<void>;
 }
 
@@ -67,6 +68,7 @@ export const ManualReceiptPage: React.FC<ManualReceiptPageProps> = ({
   ownerUid,
   vendorProfile,
   preselectedDesignId,
+  onOpenCatalog,
   onCreated,
 }) => {
   const [txType, setTxType] = useState<TransactionType>("INCOME");
@@ -705,6 +707,7 @@ export const ManualReceiptPage: React.FC<ManualReceiptPageProps> = ({
             ownerUid={ownerUid}
             currency={currency}
             onAddItem={handleAddScannedItem}
+            onOpenCatalog={onOpenCatalog}
             onClose={() => setShowBarcodeScanner(false)}
           />
         </Suspense>
