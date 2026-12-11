@@ -1,8 +1,8 @@
-import React, { useState } from "react";
-import { MailCheck, RefreshCw, Send } from "lucide-react";
+import React, { useMemo, useState } from "react";
+import { MailCheck, RefreshCw, Search, Send, X } from "lucide-react";
 import { api } from "../api/client";
 import { StatusBadge } from "../components/StatusBadge";
-import type { EmailLog, Transaction } from "../types";
+import type { EmailLog, EmailStatus, Transaction } from "../types";
 
 interface EmailLogsPageProps {
   logs: EmailLog[];
@@ -20,13 +20,30 @@ export const EmailLogsPage: React.FC<EmailLogsPageProps> = ({
   const [overrideEmail, setOverrideEmail] = useState("");
   const [sending, setSending] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"ALL" | EmailStatus>("ALL");
+
+  const filteredLogs = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return logs.filter((log) => {
+      if (statusFilter !== "ALL" && log.status !== statusFilter) return false;
+      if (!q) return true;
+      return (
+        (log.invoice_number || "").toLowerCase().includes(q) ||
+        (log.customer_name || "").toLowerCase().includes(q) ||
+        log.recipient_email.toLowerCase().includes(q) ||
+        log.status.toLowerCase().includes(q) ||
+        log.smtp_response.toLowerCase().includes(q)
+      );
+    });
+  }, [logs, searchQuery, statusFilter]);
 
   const handleSend = async (txId: number, email?: string) => {
     setSending(true);
     setFeedback(null);
     try {
       const log = await api.resendReceiptEmail(txId, email || undefined);
-      setFeedback(`SMTP #${log.id} (${log.status}): ${log.smtp_response}`);
+      setFeedback(`Email #${log.id} (${log.status}): ${log.smtp_response}`);
       await onRefresh();
     } catch (err) {
       setFeedback(`Error: ${(err as Error).message}`);
@@ -100,11 +117,52 @@ export const EmailLogsPage: React.FC<EmailLogsPageProps> = ({
       </div>
 
       <div className="corporate-card overflow-hidden">
-        <div className="px-5 py-4 border-b border-[#D5DFEA] flex items-center justify-between">
-          <h3 className="text-sm font-bold text-[#091E53]">Delivery Audit Log</h3>
-          <span className="rounded-full bg-[#F5F8FC] border border-[#D5DFEA] px-3 py-1 text-xs font-semibold text-[#091E53]">
-            {logs.length} Events
-          </span>
+        <div className="px-5 py-4 border-b border-[#D5DFEA] flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <h3 className="text-sm font-bold text-[#091E53]">Delivery Audit Log</h3>
+            <span className="rounded-full bg-[#F5F8FC] border border-[#D5DFEA] px-3 py-0.5 text-xs font-semibold text-[#091E53]">
+              {filteredLogs.length} / {logs.length} Events
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
+            <div className="relative flex-1 md:w-72">
+              <Search className="h-3.5 w-3.5 text-[#174EA6] absolute left-3 top-2.5" />
+              <input
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search invoice, recipient, customer, status..."
+                className="corporate-input pl-8 pr-7 py-1.5 text-xs"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery("")}
+                  aria-label="Clear email search"
+                  className="absolute right-2 top-2 text-[#475569] hover:text-[#091E53]"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+
+            <div className="flex rounded-lg border border-[#D5DFEA] overflow-hidden text-[11px] font-semibold">
+              {(["ALL", "SENT", "FAILED", "PENDING"] as const).map((st) => (
+                <button
+                  key={st}
+                  type="button"
+                  onClick={() => setStatusFilter(st)}
+                  className={`px-2.5 py-1.5 transition ${
+                    statusFilter === st
+                      ? "bg-[#2476D2] text-white"
+                      : "bg-[#FFFFFF] text-[#091E53] hover:bg-[#F5F8FC]"
+                  }`}
+                >
+                  {st}
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
 
         <div className="overflow-x-auto">
@@ -115,19 +173,21 @@ export const EmailLogsPage: React.FC<EmailLogsPageProps> = ({
                 <th className="px-4 py-3 font-semibold">Invoice / Party</th>
                 <th className="px-4 py-3 font-semibold">Recipient</th>
                 <th className="px-4 py-3 font-semibold">Status</th>
-                <th className="px-4 py-3 font-semibold">SMTP Response</th>
+                <th className="px-4 py-3 font-semibold">Delivery Response</th>
                 <th className="px-4 py-3 font-semibold text-right">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#D5DFEA]">
-              {logs.length === 0 ? (
+              {filteredLogs.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="px-4 py-8 text-center text-sm text-[#174EA6]">
-                    No email delivery attempts logged yet.
+                    {logs.length === 0
+                      ? "No email delivery attempts logged yet."
+                      : "No matching email logs found."}
                   </td>
                 </tr>
               ) : (
-                logs.map((log) => (
+                filteredLogs.map((log) => (
                   <tr key={log.id} className="hover:bg-[#F5F8FC]/60">
                     <td className="px-4 py-3 text-xs text-[#174EA6] whitespace-nowrap">
                       {new Date(log.sent_at).toLocaleString()}

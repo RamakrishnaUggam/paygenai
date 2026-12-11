@@ -23,6 +23,7 @@ import { CURRENCY_OPTIONS, formatMoney } from "../utils/currency";
 interface ManualReceiptPageProps {
   ownerUid: string;
   vendorProfile: VendorProfile | null;
+  preselectedDesignId?: number | null;
   onCreated: () => Promise<void>;
 }
 
@@ -58,6 +59,7 @@ const roundMoney = (val: number) => Math.round(val * 100) / 100;
 export const ManualReceiptPage: React.FC<ManualReceiptPageProps> = ({
   ownerUid,
   vendorProfile,
+  preselectedDesignId,
   onCreated,
 }) => {
   const [txType, setTxType] = useState<TransactionType>("INCOME");
@@ -89,13 +91,17 @@ export const ManualReceiptPage: React.FC<ManualReceiptPageProps> = ({
       .listSavedDesigns(ownerUid)
       .then((list) => {
         setSavedDesigns(list);
-        const def = list.find((d) => d.is_default);
-        if (def) setSelectedDesignId(def.id);
+        if (preselectedDesignId && list.some((d) => d.id === preselectedDesignId)) {
+          setSelectedDesignId(preselectedDesignId);
+        } else {
+          const def = list.find((d) => d.is_default);
+          if (def) setSelectedDesignId(def.id);
+        }
       })
       .catch(() => {
         // ignore
       });
-  }, [ownerUid]);
+  }, [ownerUid, preselectedDesignId]);
 
   useEffect(() => {
     if (vendorProfile) {

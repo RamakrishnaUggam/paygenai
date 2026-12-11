@@ -26,15 +26,14 @@ def list_email_logs(
     owner_uid: Optional[str] = Query(default=None),
     db: Session = Depends(get_db),
 ):
-    query = db.query(EmailLog)
+    query = db.query(EmailLog, Transaction).outerjoin(
+        Transaction, EmailLog.transaction_id == Transaction.id
+    )
     if owner_uid:
-        query = query.join(Transaction, EmailLog.transaction_id == Transaction.id).filter(
-            Transaction.owner_uid == owner_uid
-        )
-    logs = query.order_by(EmailLog.sent_at.desc(), EmailLog.id.desc()).all()
+        query = query.filter(Transaction.owner_uid == owner_uid)
+    rows = query.order_by(EmailLog.sent_at.desc(), EmailLog.id.desc()).all()
     out: list[EmailLogOut] = []
-    for log in logs:
-        tx = db.query(Transaction).filter(Transaction.id == log.transaction_id).first()
+    for log, tx in rows:
         serialized = serialize_email_log(log, tx)
         if serialized is not None:
             out.append(serialized)

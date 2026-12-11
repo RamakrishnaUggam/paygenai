@@ -123,16 +123,23 @@ def list_transactions(
         query = query.filter(Transaction.owner_uid == owner_uid)
     rows = query.order_by(Transaction.payment_date.desc(), Transaction.id.desc()).all()
 
-    results: list[TransactionOut] = []
-    for tx in rows:
-        latest_log = (
+    latest_logs_by_tx: dict[int, EmailLog] = {}
+    if rows:
+        tx_ids = [tx.id for tx in rows]
+        logs = (
             db.query(EmailLog)
-            .filter(EmailLog.transaction_id == tx.id)
+            .filter(EmailLog.transaction_id.in_(tx_ids))
             .order_by(EmailLog.sent_at.desc(), EmailLog.id.desc())
-            .first()
+            .all()
         )
-        results.append(serialize_transaction(tx, latest_email_log=latest_log))
-    return results
+        for log in logs:
+            if log.transaction_id not in latest_logs_by_tx:
+                latest_logs_by_tx[log.transaction_id] = log
+
+    return [
+        serialize_transaction(tx, latest_email_log=latest_logs_by_tx.get(tx.id))
+        for tx in rows
+    ]
 
 
 @router.post("", response_model=TransactionOut, status_code=201)

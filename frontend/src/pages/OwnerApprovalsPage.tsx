@@ -1,8 +1,8 @@
-import React, { useState } from "react";
-import { CheckCircle2, RefreshCw, ShieldCheck, XCircle } from "lucide-react";
+import React, { useMemo, useState } from "react";
+import { CheckCircle2, RefreshCw, Search, ShieldCheck, X, XCircle } from "lucide-react";
 import { api } from "../api/client";
 import { StatusBadge } from "../components/StatusBadge";
-import type { AppUser } from "../types";
+import type { ApprovalStatus, AppUser } from "../types";
 
 interface OwnerApprovalsPageProps {
   ownerUid: string;
@@ -19,8 +19,23 @@ export const OwnerApprovalsPage: React.FC<OwnerApprovalsPageProps> = ({
 }) => {
   const [busyId, setBusyId] = useState<number | null>(null);
   const [feedback, setFeedback] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"ALL" | ApprovalStatus>("ALL");
 
   const pendingCount = vendors.filter((v) => v.approval_status === "PENDING").length;
+
+  const filteredVendors = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return vendors.filter((v) => {
+      if (statusFilter !== "ALL" && v.approval_status !== statusFilter) return false;
+      if (!q) return true;
+      return (
+        (v.display_name || "").toLowerCase().includes(q) ||
+        v.email.toLowerCase().includes(q) ||
+        v.approval_status.toLowerCase().includes(q)
+      );
+    });
+  }, [vendors, searchQuery, statusFilter]);
 
   const handleApprove = async (vendor: AppUser) => {
     setBusyId(vendor.id);
@@ -55,27 +70,69 @@ export const OwnerApprovalsPage: React.FC<OwnerApprovalsPageProps> = ({
 
   return (
     <div className="space-y-6">
-      <div className="corporate-card p-5 flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <span className="p-2.5 rounded-xl bg-[#091E53] text-[#00C2E8]">
-            <ShieldCheck className="h-5 w-5" />
-          </span>
-          <div>
-            <h2 className="text-base font-bold text-[#091E53]">Vendor First-Login Approvals</h2>
-            <p className="text-xs text-[#174EA6]">
-              {pendingCount} pending first-time {pendingCount === 1 ? "request" : "requests"}
-            </p>
+      <div className="corporate-card p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <span className="p-2.5 rounded-xl bg-[#091E53] text-[#00C2E8]">
+              <ShieldCheck className="h-5 w-5" />
+            </span>
+            <div>
+              <h2 className="text-base font-bold text-[#091E53]">Vendor First-Login Approvals</h2>
+              <p className="text-xs text-[#174EA6]">
+                {pendingCount} pending first-time {pendingCount === 1 ? "request" : "requests"} &bull;{" "}
+                Showing {filteredVendors.length} of {vendors.length}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => onRefresh()}
+            disabled={loading}
+            className="corporate-btn-secondary text-xs"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+            Refresh
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+          <div className="relative flex-1 min-w-[220px]">
+            <Search className="h-3.5 w-3.5 text-[#174EA6] absolute left-3 top-2.5" />
+            <input
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search vendors by name, email, or status..."
+              className="corporate-input pl-8 pr-8 py-1.5 text-xs"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery("")}
+                aria-label="Clear vendor search"
+                className="absolute right-2.5 top-2 text-[#475569] hover:text-[#091E53]"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+
+          <div className="flex rounded-lg border border-[#D5DFEA] overflow-hidden text-[11px] font-semibold">
+            {(["ALL", "PENDING", "APPROVED", "REJECTED"] as const).map((st) => (
+              <button
+                key={st}
+                type="button"
+                onClick={() => setStatusFilter(st)}
+                className={`px-3 py-1.5 transition ${
+                  statusFilter === st
+                    ? "bg-[#2476D2] text-white"
+                    : "bg-[#FFFFFF] text-[#091E53] hover:bg-[#F5F8FC]"
+                }`}
+              >
+                {st}
+              </button>
+            ))}
           </div>
         </div>
-        <button
-          type="button"
-          onClick={() => onRefresh()}
-          disabled={loading}
-          className="corporate-btn-secondary text-xs"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-          Refresh
-        </button>
       </div>
 
       {feedback && (
@@ -110,14 +167,16 @@ export const OwnerApprovalsPage: React.FC<OwnerApprovalsPageProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-[#D5DFEA]">
-              {vendors.length === 0 ? (
+              {filteredVendors.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="px-4 py-8 text-center text-sm text-[#174EA6]">
-                    No vendors registered yet.
+                    {vendors.length === 0
+                      ? "No vendors registered yet."
+                      : "No vendors match your search."}
                   </td>
                 </tr>
               ) : (
-                vendors.map((v) => (
+                filteredVendors.map((v) => (
                   <tr key={v.id} className="hover:bg-[#F5F8FC]/60">
                     <td className="px-4 py-3 font-semibold text-[#091E53]">
                       {v.display_name || "Vendor"}

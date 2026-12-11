@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowDownRight,
@@ -9,8 +9,10 @@ import {
   FileWarning,
   Mail,
   RefreshCw,
+  Search,
   Trash2,
   Wallet,
+  X,
 } from "lucide-react";
 import {
   Area,
@@ -36,6 +38,8 @@ interface DashboardPageProps {
   onRefresh: () => Promise<void>;
 }
 
+type KpiFilter = "ALL" | "REVENUE_SUCCESS" | "EXPENSES_ALL" | "PENDING_UNPAID";
+
 export const DashboardPage: React.FC<DashboardPageProps> = ({
   analytics,
   transactions,
@@ -45,11 +49,95 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
 }) => {
   const [ledgerTab, setLedgerTab] = useState<"revenue" | "expenses">("revenue");
   const [trendGranularity, setTrendGranularity] = useState<"daily" | "weekly" | "monthly">("daily");
+  const [kpiFilter, setKpiFilter] = useState<KpiFilter>("ALL");
+  const [statusFilter, setStatusFilter] = useState<"ALL" | TransactionStatus>("ALL");
+  const [searchQuery, setSearchQuery] = useState("");
   const [busyId, setBusyId] = useState<number | null>(null);
   const [feedback, setFeedback] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+  const ledgerRef = useRef<HTMLDivElement | null>(null);
 
-  const incomeRows = transactions.filter((t) => t.type === "INCOME");
-  const expenseRows = transactions.filter((t) => t.type === "EXPENSE");
+  const scrollToLedger = () => {
+    ledgerRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
+  const matchesSearch = (tx: Transaction) => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      tx.invoice_number.toLowerCase().includes(q) ||
+      tx.vendor_or_customer_name.toLowerCase().includes(q) ||
+      (tx.vendor_shop_name || "").toLowerCase().includes(q) ||
+      (tx.email || "").toLowerCase().includes(q) ||
+      (tx.vendor_gstin || "").toLowerCase().includes(q) ||
+      (tx.party_gstin || "").toLowerCase().includes(q) ||
+      tx.category.toLowerCase().includes(q) ||
+      tx.department.toLowerCase().includes(q) ||
+      tx.status.toLowerCase().includes(q)
+    );
+  };
+
+  const allIncomeRows = useMemo(() => transactions.filter((t) => t.type === "INCOME"), [transactions]);
+  const allExpenseRows = useMemo(() => transactions.filter((t) => t.type === "EXPENSE"), [transactions]);
+
+  const incomeRows = useMemo(() => {
+    return allIncomeRows.filter((tx) => {
+      if (!matchesSearch(tx)) return false;
+      if (kpiFilter === "REVENUE_SUCCESS" && tx.status !== "SUCCESS") return false;
+      if (kpiFilter === "PENDING_UNPAID" && tx.status !== "PENDING" && tx.is_paid) return false;
+      if (statusFilter !== "ALL" && tx.status !== statusFilter) return false;
+      return true;
+    });
+  }, [allIncomeRows, kpiFilter, statusFilter, searchQuery]);
+
+  const expenseRows = useMemo(() => {
+    return allExpenseRows.filter((tx) => {
+      if (!matchesSearch(tx)) return false;
+      if (kpiFilter === "PENDING_UNPAID" && tx.is_paid && tx.status !== "PENDING") return false;
+      if (statusFilter !== "ALL" && tx.status !== statusFilter) return false;
+      return true;
+    });
+  }, [allExpenseRows, kpiFilter, statusFilter, searchQuery]);
+
+  const filteredAlerts = useMemo(() => {
+    const alerts = analytics?.reconciliation_alerts || [];
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return alerts;
+    return alerts.filter(
+      (a) =>
+        a.title.toLowerCase().includes(q) ||
+        a.description.toLowerCase().includes(q) ||
+        (a.invoice_number || "").toLowerCase().includes(q) ||
+        a.alert_type.toLowerCase().includes(q)
+    );
+  }, [analytics, searchQuery]);
+
+  const handleKpiClick = (target: KpiFilter) => {
+    if (target === "REVENUE_SUCCESS") {
+      const next = kpiFilter === "REVENUE_SUCCESS" ? "ALL" : "REVENUE_SUCCESS";
+      setKpiFilter(next);
+      setStatusFilter("ALL");
+      setLedgerTab("revenue");
+    } else if (target === "EXPENSES_ALL") {
+      const next = kpiFilter === "EXPENSES_ALL" ? "ALL" : "EXPENSES_ALL";
+      setKpiFilter(next);
+      setStatusFilter("ALL");
+      setLedgerTab("expenses");
+    } else if (target === "PENDING_UNPAID") {
+      const next = kpiFilter === "PENDING_UNPAID" ? "ALL" : "PENDING_UNPAID";
+      setKpiFilter(next);
+      setStatusFilter("ALL");
+      if (next === "PENDING_UNPAID") {
+        const hasPendingIncome = allIncomeRows.some((t) => t.status === "PENDING" || !t.is_paid);
+        const hasUnpaidExp = allExpenseRows.some((t) => t.status === "PENDING" || !t.is_paid);
+        if (!hasPendingIncome && hasUnpaidExp) setLedgerTab("expenses");
+        else setLedgerTab("revenue");
+      }
+    } else {
+      setKpiFilter("ALL");
+      setStatusFilter("ALL");
+    }
+    scrollToLedger();
+  };
 
   const handleStatusChange = async (tx: Transaction, newStatus: TransactionStatus) => {
     setBusyId(tx.id);
@@ -127,6 +215,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   };
 
   const trendData = analytics?.revenue_trends[trendGranularity] || [];
+  const hasActiveFilters = kpiFilter !== "ALL" || statusFilter !== "ALL" || Boolean(searchQuery.trim());
 
   return (
     <div className="space-y-6">
@@ -142,9 +231,15 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
         </div>
       )}
 
-      {/* Top KPI Cards */}
+      {/* Actionable Top KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        <div className="corporate-card p-5">
+        <button
+          type="button"
+          onClick={() => handleKpiClick("REVENUE_SUCCESS")}
+          className={`corporate-card p-5 text-left transition hover:-translate-y-0.5 hover:border-[#00C2E8] ${
+            kpiFilter === "REVENUE_SUCCESS" ? "ring-2 ring-[#00C2E8] border-[#00C2E8]" : ""
+          }`}
+        >
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold uppercase tracking-wider text-[#174EA6]">
               Total Revenue
@@ -156,9 +251,18 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
           <div className="mt-3 text-2xl font-bold text-[#091E53]">
             {formatMoney(analytics?.total_revenue ?? 0, defaultCurrency)}
           </div>
-        </div>
+          <div className="mt-1 text-[11px] font-medium text-[#174EA6]">
+            {kpiFilter === "REVENUE_SUCCESS" ? "Showing verified income" : "Click to filter paid income"}
+          </div>
+        </button>
 
-        <div className="corporate-card p-5">
+        <button
+          type="button"
+          onClick={() => handleKpiClick("EXPENSES_ALL")}
+          className={`corporate-card p-5 text-left transition hover:-translate-y-0.5 hover:border-[#2476D2] ${
+            kpiFilter === "EXPENSES_ALL" ? "ring-2 ring-[#2476D2] border-[#2476D2]" : ""
+          }`}
+        >
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold uppercase tracking-wider text-[#174EA6]">
               Total Expenses
@@ -170,12 +274,21 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
           <div className="mt-3 text-2xl font-bold text-[#091E53]">
             {formatMoney(analytics?.total_expenses ?? 0, defaultCurrency)}
           </div>
-        </div>
+          <div className="mt-1 text-[11px] font-medium text-[#174EA6]">
+            {kpiFilter === "EXPENSES_ALL" ? "Showing expenses ledger" : "Click to view expenses"}
+          </div>
+        </button>
 
-        <div className="corporate-card p-5">
+        <button
+          type="button"
+          onClick={() => handleKpiClick("ALL")}
+          className={`corporate-card p-5 text-left transition hover:-translate-y-0.5 hover:border-[#00C2E8] ${
+            kpiFilter === "ALL" && statusFilter === "ALL" ? "border-[#2476D2]/60" : ""
+          }`}
+        >
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold uppercase tracking-wider text-[#174EA6]">
-              TOTAL INCOME
+              Net Balance
             </span>
             <span className="p-2 rounded-lg bg-[#091E53] text-[#00C2E8]">
               <Wallet className="h-4 w-4" />
@@ -184,9 +297,18 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
           <div className="mt-3 text-2xl font-bold text-[#091E53]">
             {formatMoney(analytics?.net_cash ?? 0, defaultCurrency)}
           </div>
-        </div>
+          <div className="mt-1 text-[11px] font-medium text-[#174EA6]">
+            Click to show all records
+          </div>
+        </button>
 
-        <div className="corporate-card p-5">
+        <button
+          type="button"
+          onClick={() => handleKpiClick("PENDING_UNPAID")}
+          className={`corporate-card p-5 text-left transition hover:-translate-y-0.5 hover:border-[#0EA5E9] ${
+            kpiFilter === "PENDING_UNPAID" ? "ring-2 ring-[#0EA5E9] border-[#0EA5E9]" : ""
+          }`}
+        >
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold uppercase tracking-wider text-[#174EA6]">
               Pending / Unpaid
@@ -201,6 +323,56 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
               ({formatMoney(analytics?.pending_unpaid_amount ?? 0, defaultCurrency)})
             </span>
           </div>
+          <div className="mt-1 text-[11px] font-medium text-[#174EA6]">
+            {kpiFilter === "PENDING_UNPAID" ? "Showing pending / unpaid" : "Click to filter pending bills"}
+          </div>
+        </button>
+      </div>
+
+      {/* Dashboard Search Bar */}
+      <div className="corporate-card p-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="relative flex-1 min-w-[240px]">
+          <Search className="h-4 w-4 text-[#174EA6] absolute left-3 top-2.5" />
+          <input
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search receipts, invoices, customers, vendors, categories, GSTIN, or alerts..."
+            className="corporate-input pl-9 pr-9 text-xs"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery("")}
+              aria-label="Clear dashboard search"
+              className="absolute right-2.5 top-2.5 text-[#475569] hover:text-[#091E53]"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={() => {
+                setKpiFilter("ALL");
+                setStatusFilter("ALL");
+                setSearchQuery("");
+              }}
+              className="corporate-btn-secondary px-3 py-1.5 text-xs"
+            >
+              <X className="h-3.5 w-3.5" /> Clear Filters
+            </button>
+          )}
+          <button
+            onClick={() => onRefresh()}
+            disabled={loading}
+            className="corporate-btn-secondary px-3 py-1.5 text-xs"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+            Refresh
+          </button>
         </div>
       </div>
 
@@ -211,20 +383,19 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             <FileWarning className="h-5 w-5 text-[#2476D2]" />
             <h2 className="text-base font-bold text-[#091E53]">Required Actions</h2>
           </div>
-          <button onClick={() => onRefresh()} disabled={loading} className="corporate-btn-secondary">
-            <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
-            Run Checks
-          </button>
+          <span className="text-xs font-semibold text-[#174EA6]">
+            {filteredAlerts.length} {filteredAlerts.length === 1 ? "Alert" : "Alerts"}
+          </span>
         </div>
 
-        {!analytics || analytics.reconciliation_alerts.length === 0 ? (
+        {filteredAlerts.length === 0 ? (
           <div className="mt-4 flex items-center gap-2.5 rounded-lg bg-[#F5F8FC] border border-[#D5DFEA] px-4 py-3 text-sm text-[#091E53]">
             <CheckCircle2 className="h-4 w-4 text-[#00C2E8]" />
             <span>No reconciliation issues detected.</span>
           </div>
         ) : (
           <div className="mt-4 grid grid-cols-1 md:grid-cols-2 gap-3">
-            {analytics.reconciliation_alerts.map((alert) => (
+            {filteredAlerts.map((alert) => (
               <div
                 key={alert.id}
                 className="rounded-xl border border-[#D5DFEA] bg-[#F5F8FC] p-3.5 flex items-start justify-between gap-3"
@@ -273,7 +444,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
       </div>
 
       {/* Money Received vs Money Spent Tabs */}
-      <div className="corporate-card overflow-hidden">
+      <div ref={ledgerRef} className="corporate-card overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#D5DFEA] px-5 py-3.5 bg-[#FFFFFF]">
           <div className="flex items-center gap-2">
             <button
@@ -297,19 +468,37 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
               Expenses &bull; {expenseRows.length}
             </button>
           </div>
+
+          {kpiFilter !== "ALL" && (
+            <span className="rounded-full bg-[#00C2E8]/15 border border-[#00C2E8]/50 px-3 py-1 text-xs font-semibold text-[#091E53]">
+              Filter: {kpiFilter.replace("_", " ")}
+            </span>
+          )}
         </div>
 
         {ledgerTab === "revenue" ? (
           <div className="p-5 space-y-6">
             <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-              {(["SUCCESS", "PENDING", "FAILED", "REFUNDED", "CANCELLED"] as const).map((st) => (
-                <div key={st} className="rounded-xl border border-[#D5DFEA] bg-[#F5F8FC] p-3">
-                  <div className="text-[11px] font-semibold text-[#174EA6]">{st}</div>
-                  <div className="mt-1 text-xl font-bold text-[#091E53]">
-                    {analytics?.income_status_counts?.[st] ?? 0}
-                  </div>
-                </div>
-              ))}
+              {(["SUCCESS", "PENDING", "FAILED", "REFUNDED", "CANCELLED"] as const).map((st) => {
+                const isSelected = statusFilter === st;
+                return (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => setStatusFilter(isSelected ? "ALL" : st)}
+                    className={`rounded-xl border p-3 text-left transition ${
+                      isSelected
+                        ? "border-[#2476D2] ring-2 ring-[#2476D2]/40 bg-[#F5F8FC]"
+                        : "border-[#D5DFEA] bg-[#F5F8FC] hover:border-[#2476D2]"
+                    }`}
+                  >
+                    <div className="text-[11px] font-semibold text-[#174EA6]">{st}</div>
+                    <div className="mt-1 text-xl font-bold text-[#091E53]">
+                      {analytics?.income_status_counts?.[st] ?? 0}
+                    </div>
+                  </button>
+                );
+              })}
             </div>
 
             <div className="rounded-xl border border-[#D5DFEA] p-4 bg-[#FFFFFF]">
@@ -390,7 +579,9 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                   {incomeRows.length === 0 ? (
                     <tr>
                       <td colSpan={6} className="px-4 py-8 text-center text-sm text-[#174EA6]">
-                        No customer INCOME receipts recorded yet.
+                        {allIncomeRows.length === 0
+                          ? "No customer INCOME receipts recorded yet."
+                          : "No INCOME receipts match your filter/search."}
                       </td>
                     </tr>
                   ) : (
@@ -591,7 +782,9 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                   {expenseRows.length === 0 ? (
                     <tr>
                       <td colSpan={7} className="px-4 py-8 text-center text-sm text-[#174EA6]">
-                        No EXPENSE bills recorded yet.
+                        {allExpenseRows.length === 0
+                          ? "No EXPENSE bills recorded yet."
+                          : "No EXPENSE bills match your filter/search."}
                       </td>
                     </tr>
                   ) : (
@@ -628,7 +821,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                         </td>
                         <td className="px-4 py-3 text-right">
                           <div className="inline-flex items-center gap-1.5">
-                            {tx.status === "SUCCESS" && tx.pdf_exists && (
+                            {tx.status === "SUCCESS" && (
                               <a
                                 href={api.getPdfUrl(tx.id)}
                                 target="_blank"
