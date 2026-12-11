@@ -109,6 +109,24 @@ class VendorProfileOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class VendorProductUpsert(BaseModel):
+    owner_uid: str = Field(default="default-vendor", min_length=1, max_length=128)
+    barcode: str = Field(..., min_length=1, max_length=128)
+    name: str = Field(..., min_length=1, max_length=255)
+    unit_price: float = Field(..., ge=0)
+
+
+class VendorProductOut(BaseModel):
+    id: int
+    owner_uid: str
+    barcode: str
+    name: str
+    unit_price: float
+    updated_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
 class LineItemInput(BaseModel):
     """Single line item on a receipt or bill."""
 

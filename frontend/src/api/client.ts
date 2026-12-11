@@ -13,6 +13,7 @@ import type {
   Transaction,
   TransactionStatus,
   TransactionType,
+  VendorProduct,
   VendorProfile,
 } from "../types";
 
@@ -92,6 +93,26 @@ export const api = {
   }) =>
     request<VendorProfile>("/api/vendors/profile", {
       method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+
+  listVendorProducts: (ownerUid = "default-vendor") =>
+    request<VendorProduct[]>(`/api/vendors/products?owner_uid=${encodeURIComponent(ownerUid)}`),
+
+  lookupVendorProduct: (ownerUid: string, barcode: string) =>
+    request<VendorProduct>(
+      `/api/vendors/products/lookup?owner_uid=${encodeURIComponent(ownerUid)}&barcode=${encodeURIComponent(barcode)}`
+    ),
+
+  upsertVendorProduct: (payload: {
+    owner_uid: string;
+    barcode: string;
+    name: string;
+    unit_price: number;
+  }) =>
+    request<VendorProduct>("/api/vendors/products", {
+      method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     }),

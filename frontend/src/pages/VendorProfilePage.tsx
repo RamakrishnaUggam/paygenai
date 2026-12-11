@@ -6,12 +6,14 @@ import { CURRENCY_OPTIONS } from "../utils/currency";
 
 interface VendorProfilePageProps {
   ownerUid: string;
+  isOwner?: boolean;
   profile: VendorProfile | null;
   onSaved: (updated: VendorProfile) => void;
 }
 
 export const VendorProfilePage: React.FC<VendorProfilePageProps> = ({
   ownerUid,
+  isOwner = false,
   profile,
   onSaved,
 }) => {
@@ -93,7 +95,9 @@ export const VendorProfilePage: React.FC<VendorProfilePageProps> = ({
             <span className="p-2 rounded-xl bg-[#091E53] text-[#00C2E8]">
               <Store className="h-5 w-5" />
             </span>
-            <h2 className="text-base font-bold text-[#091E53]">Vendor Shop, UPI & Logo Settings</h2>
+            <h2 className="text-base font-bold text-[#091E53]">
+              {isOwner ? "Profile, UPI & Logo Settings" : "Vendor Shop, UPI & Logo Settings"}
+            </h2>
           </div>
 
           {profile?.upi_id ? (

@@ -1,11 +1,18 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { Suspense, lazy, useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
+  Barcode,
   Download,
   ExternalLink,
   Plus,
   Trash2,
 } from "lucide-react";
+
+const BarcodeScannerModal = lazy(() =>
+  import("../components/BarcodeScannerModal").then((m) => ({
+    default: m.BarcodeScannerModal,
+  }))
+);
 import { api } from "../api/client";
 import { ReceiptPreviewCard } from "../components/ReceiptPreviewCard";
 import { StatusBadge } from "../components/StatusBadge";
@@ -85,6 +92,7 @@ export const ManualReceiptPage: React.FC<ManualReceiptPageProps> = ({
   const [selectedDesignId, setSelectedDesignId] = useState<number | "">("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [showBarcodeScanner, setShowBarcodeScanner] = useState(false);
 
   useEffect(() => {
     api
@@ -117,6 +125,39 @@ export const ManualReceiptPage: React.FC<ManualReceiptPageProps> = ({
   };
   const updateItem = (idx: number, patch: Partial<DraftLineItem>) => {
     setItems(items.map((item, i) => (i === idx ? { ...item, ...patch } : item)));
+  };
+
+  const handleAddScannedItem = (scanned: { name: string; unit_price: number }) => {
+    setItems((prev) => {
+      const targetName = scanned.name.trim().toLowerCase();
+      const targetPrice = roundMoney(scanned.unit_price);
+      const existingIdx = prev.findIndex(
+        (it) =>
+          it.name.trim().toLowerCase() === targetName &&
+          roundMoney(parseFloat(it.unit_price) || 0) === targetPrice
+      );
+      if (existingIdx >= 0) {
+        return prev.map((it, idx) =>
+          idx === existingIdx
+            ? { ...it, qty: String((parseFloat(it.qty) || 0) + 1) }
+            : it
+        );
+      }
+      const nextItem: DraftLineItem = {
+        name: scanned.name.trim(),
+        qty: "1",
+        unit_price: String(targetPrice),
+      };
+      if (
+        prev.length === 1 &&
+        !prev[0].name.trim() &&
+        !prev[0].qty.trim() &&
+        !prev[0].unit_price.trim()
+      ) {
+        return [nextItem];
+      }
+      return [...prev, nextItem];
+    });
   };
 
   // Real-time automatic calculation
@@ -440,11 +481,20 @@ export const ManualReceiptPage: React.FC<ManualReceiptPageProps> = ({
 
         {/* Line Items with Blank Numeric Containers */}
         <div className="space-y-2.5">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-sm font-bold text-[#091E53]">Line Items</h3>
-            <button type="button" onClick={addItem} className="corporate-btn-secondary text-xs px-3 py-1.5">
-              <Plus className="h-3.5 w-3.5" /> Add Line Item
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShowBarcodeScanner(true)}
+                className="corporate-btn-secondary text-xs px-3 py-1.5"
+              >
+                <Barcode className="h-3.5 w-3.5 text-[#2476D2]" /> Scan Barcode
+              </button>
+              <button type="button" onClick={addItem} className="corporate-btn-secondary text-xs px-3 py-1.5">
+                <Plus className="h-3.5 w-3.5" /> Add Line Item
+              </button>
+            </div>
           </div>
 
           <div className="hidden sm:grid grid-cols-12 gap-2.5 px-3 text-[11px] font-bold uppercase text-[#174EA6]">
@@ -649,6 +699,16 @@ export const ManualReceiptPage: React.FC<ManualReceiptPageProps> = ({
           </div>
         )}
       </div>
+      {showBarcodeScanner && (
+        <Suspense fallback={null}>
+          <BarcodeScannerModal
+            ownerUid={ownerUid}
+            currency={currency}
+            onAddItem={handleAddScannedItem}
+            onClose={() => setShowBarcodeScanner(false)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 };

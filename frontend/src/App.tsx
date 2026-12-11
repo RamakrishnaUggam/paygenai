@@ -308,6 +308,7 @@ export const App: React.FC = () => {
         {activeTab === "vendor" && (
           <VendorProfilePage
             ownerUid={ownerUid}
+            isOwner={isOwner}
             profile={vendorProfile}
             onSaved={(updated) => setVendorProfile(updated)}
           />

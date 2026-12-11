@@ -36,6 +36,15 @@ export interface VendorProfile {
   updated_at: string;
 }
 
+export interface VendorProduct {
+  id: number;
+  owner_uid: string;
+  barcode: string;
+  name: string;
+  unit_price: number;
+  updated_at: string;
+}
+
 export interface LineItemInput {
   name: string;
   qty: number;

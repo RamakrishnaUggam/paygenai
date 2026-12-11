@@ -1010,3 +1010,29 @@ def test_new_user_starts_with_zero_data_isolation(client: TestClient):
 
     saved_designs = client.get("/api/designs/saved?vendor_id=fresh-new-user-999").json()
     assert saved_designs == []
+
+
+def test_vendor_product_barcode_catalog(client: TestClient):
+    missing = client.get("/api/vendors/products/lookup?owner_uid=barcode-vendor&barcode=8901234567890")
+    assert missing.status_code == 404
+
+    created = client.post(
+        "/api/vendors/products",
+        json={
+            "owner_uid": "barcode-vendor",
+            "barcode": "8901234567890",
+            "name": "Wireless Barcode Scanner",
+            "unit_price": 1499.50,
+        },
+    )
+    assert created.status_code == 200
+    assert created.json()["name"] == "Wireless Barcode Scanner"
+    assert created.json()["unit_price"] == 1499.50
+
+    found = client.get("/api/vendors/products/lookup?owner_uid=barcode-vendor&barcode=8901234567890")
+    assert found.status_code == 200
+    assert found.json()["name"] == "Wireless Barcode Scanner"
+
+    listed = client.get("/api/vendors/products?owner_uid=barcode-vendor")
+    assert listed.status_code == 200
+    assert len(listed.json()) == 1

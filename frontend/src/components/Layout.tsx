@@ -66,7 +66,9 @@ export const Layout: React.FC<LayoutProps> = ({
   onOpenAuth,
   children,
 }) => {
-  const navItems = BASE_NAV_ITEMS.filter((item) => !item.ownerOnly || isOwner);
+  const navItems = BASE_NAV_ITEMS.filter((item) => !item.ownerOnly || isOwner).map((item) =>
+    item.id === "vendor" && isOwner ? { ...item, label: "Profile" } : item
+  );
 
   return (
     <div className="app-shell min-h-screen flex flex-col md:flex-row bg-[radial-gradient(circle_at_top_right,_#E0F2FE_0%,_#F5F8FC_45%,_#EFF6FF_100%)] dark:bg-[radial-gradient(circle_at_top_right,_#13295A_0%,_#071126_55%,_#040B1A_100%)] text-[#091E53] dark:text-[#F1F5F9]">
