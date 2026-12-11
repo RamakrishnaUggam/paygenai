@@ -123,16 +123,22 @@ export const ManualReceiptPage: React.FC<ManualReceiptPageProps> = ({
 
   const addItem = () => setItems([...items, { name: "", qty: "", unit_price: "" }]);
   const removeItem = (idx: number) => {
-    if (items.length > 1) setItems(items.filter((_, i) => i !== idx));
+    setItems((prev) => {
+      if (prev.length <= 1) {
+        return [{ name: "", qty: "", unit_price: "" }];
+      }
+      return prev.filter((_, i) => i !== idx);
+    });
   };
   const updateItem = (idx: number, patch: Partial<DraftLineItem>) => {
     setItems(items.map((item, i) => (i === idx ? { ...item, ...patch } : item)));
   };
 
-  const handleAddScannedItem = (scanned: { name: string; unit_price: number }) => {
+  const handleAddScannedItem = (scanned: { name: string; qty: number; unit_price: number }) => {
     setItems((prev) => {
       const targetName = scanned.name.trim().toLowerCase();
       const targetPrice = roundMoney(scanned.unit_price);
+      const addedQty = roundMoney(scanned.qty);
       const existingIdx = prev.findIndex(
         (it) =>
           it.name.trim().toLowerCase() === targetName &&
@@ -141,13 +147,13 @@ export const ManualReceiptPage: React.FC<ManualReceiptPageProps> = ({
       if (existingIdx >= 0) {
         return prev.map((it, idx) =>
           idx === existingIdx
-            ? { ...it, qty: String((parseFloat(it.qty) || 0) + 1) }
+            ? { ...it, qty: String(roundMoney((parseFloat(it.qty) || 0) + addedQty)) }
             : it
         );
       }
       const nextItem: DraftLineItem = {
         name: scanned.name.trim(),
-        qty: "1",
+        qty: String(addedQty),
         unit_price: String(targetPrice),
       };
       if (
@@ -549,8 +555,15 @@ export const ManualReceiptPage: React.FC<ManualReceiptPageProps> = ({
                   <button
                     type="button"
                     onClick={() => removeItem(idx)}
-                    disabled={items.length === 1}
-                    className="p-2 rounded-lg border border-[#D5DFEA] bg-[#FFFFFF] text-[#174EA6] hover:text-[#091E53] disabled:opacity-40"
+                    disabled={
+                      items.length === 1 &&
+                      !item.name.trim() &&
+                      !item.qty.trim() &&
+                      !item.unit_price.trim()
+                    }
+                    className="p-2 rounded-lg border border-[#D5DFEA] bg-[#FFFFFF] text-[#174EA6] hover:text-red-500 disabled:opacity-40 transition"
+                    title="Delete item"
+                    aria-label="Delete line item"
                   >
                     <Trash2 className="h-4 w-4" />
                   </button>
@@ -628,39 +641,85 @@ export const ManualReceiptPage: React.FC<ManualReceiptPageProps> = ({
         </div>
       </form>
 
-      {/* RIGHT: Sticky Live Receipt Preview + Saved Result Actions */}
+      {/* RIGHT: Sticky Barcode Scanner OR Live Receipt Preview + Saved Result Actions */}
       <div className="xl:col-span-5 xl:sticky xl:top-6 space-y-4">
-        <div className="corporate-card p-5 bg-[#F5F8FC] space-y-3">
-          <div className="flex items-center justify-between text-xs font-bold text-[#174EA6]">
-            <span>LIVE RECEIPT PREVIEW</span>
-            <span>
-              {txType} &bull; {status}
-            </span>
-          </div>
-
-          <ReceiptPreviewCard
-            theme={activePreviewTheme}
-            shopName={vendorShopName}
-            vendorGstin={vendorGstin}
-            logoSrc={vendorProfile?.logo_data}
-            category={category}
-            department={department}
-            invoiceNumber={createdTx ? createdTx.invoice_number : invoiceNumber}
-            txType={createdTx ? createdTx.type : txType}
-            status={createdTx ? createdTx.status : status}
-            partyName={createdTx ? createdTx.vendor_or_customer_name : partyName}
-            partyEmail={createdTx ? createdTx.email : email}
-            partyGstin={createdTx ? createdTx.party_gstin : partyGstin}
-            currency={createdTx ? createdTx.currency : currency}
-            items={createdTx ? createdTx.items : liveCalc.computedItems}
-            subtotal={createdTx ? createdTx.subtotal : liveCalc.subtotal}
-            tax={createdTx ? createdTx.tax : liveCalc.tax}
-            discount={createdTx ? createdTx.discount : liveCalc.discount}
-            totalAmount={createdTx ? createdTx.total_amount : liveCalc.total}
-            upiId={vendorProfile?.upi_id}
-            savedTransactionId={createdTx?.id || null}
-          />
+        <div className="flex rounded-xl border border-[#D5DFEA] bg-[#FFFFFF] p-1 gap-1">
+          <button
+            type="button"
+            onClick={() => setShowBarcodeScanner(false)}
+            className={`flex-1 rounded-lg py-2 text-xs font-bold transition ${
+              !showBarcodeScanner
+                ? "bg-gradient-to-r from-[#1D4ED8] to-[#0EA5E9] text-white"
+                : "text-[#091E53] hover:bg-[#F5F8FC]"
+            }`}
+          >
+            Live Receipt Preview
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowBarcodeScanner(true)}
+            className={`flex-1 rounded-lg py-2 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition ${
+              showBarcodeScanner
+                ? "bg-gradient-to-r from-[#1D4ED8] to-[#0EA5E9] text-white"
+                : "text-[#091E53] hover:bg-[#F5F8FC]"
+            }`}
+          >
+            <Barcode className="h-3.5 w-3.5" />
+            Scan Barcode
+          </button>
         </div>
+
+        {showBarcodeScanner ? (
+          <Suspense
+            fallback={
+              <div className="corporate-card p-6 text-center text-xs font-semibold text-[#174EA6]">
+                Loading barcode scanner...
+              </div>
+            }
+          >
+            <BarcodeScannerModal
+              ownerUid={ownerUid}
+              currency={currency}
+              currentItems={items}
+              onAddItem={handleAddScannedItem}
+              onRemoveItem={removeItem}
+              onOpenCatalog={onOpenCatalog}
+              onClose={() => setShowBarcodeScanner(false)}
+            />
+          </Suspense>
+        ) : (
+          <div className="corporate-card p-5 bg-[#F5F8FC] space-y-3">
+            <div className="flex items-center justify-between text-xs font-bold text-[#174EA6]">
+              <span>LIVE RECEIPT PREVIEW</span>
+              <span>
+                {txType} &bull; {status}
+              </span>
+            </div>
+
+            <ReceiptPreviewCard
+              theme={activePreviewTheme}
+              shopName={vendorShopName}
+              vendorGstin={vendorGstin}
+              logoSrc={vendorProfile?.logo_data}
+              category={category}
+              department={department}
+              invoiceNumber={createdTx ? createdTx.invoice_number : invoiceNumber}
+              txType={createdTx ? createdTx.type : txType}
+              status={createdTx ? createdTx.status : status}
+              partyName={createdTx ? createdTx.vendor_or_customer_name : partyName}
+              partyEmail={createdTx ? createdTx.email : email}
+              partyGstin={createdTx ? createdTx.party_gstin : partyGstin}
+              currency={createdTx ? createdTx.currency : currency}
+              items={createdTx ? createdTx.items : liveCalc.computedItems}
+              subtotal={createdTx ? createdTx.subtotal : liveCalc.subtotal}
+              tax={createdTx ? createdTx.tax : liveCalc.tax}
+              discount={createdTx ? createdTx.discount : liveCalc.discount}
+              totalAmount={createdTx ? createdTx.total_amount : liveCalc.total}
+              upiId={vendorProfile?.upi_id}
+              savedTransactionId={createdTx?.id || null}
+            />
+          </div>
+        )}
 
         {createdTx && (
           <div className="corporate-card p-4 space-y-3 border-[#00C2E8]">
@@ -701,17 +760,6 @@ export const ManualReceiptPage: React.FC<ManualReceiptPageProps> = ({
           </div>
         )}
       </div>
-      {showBarcodeScanner && (
-        <Suspense fallback={null}>
-          <BarcodeScannerModal
-            ownerUid={ownerUid}
-            currency={currency}
-            onAddItem={handleAddScannedItem}
-            onOpenCatalog={onOpenCatalog}
-            onClose={() => setShowBarcodeScanner(false)}
-          />
-        </Suspense>
-      )}
     </div>
   );
 };
